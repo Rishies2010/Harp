@@ -38,6 +38,7 @@
 #include <unistd.h>
 #include <linux/input.h>
 #include <poll.h>
+#include <string.h>
 #include "harp_platform.h"
 
 #ifndef KEY_LEFTMETA
@@ -65,6 +66,9 @@ static int      s_lock     = 0;
 static int      s_meta     = 0;
 static int      s_combo    = 0;
 static int      s_eat_l    = 0;
+static int      s_snap     = 0;
+static int      s_typed[16];
+static int      s_typed_n  = 0;
 
 void input_init(int kbd_fd, int mouse_fd, uint32_t start_x, uint32_t start_y)
 {
@@ -114,6 +118,14 @@ int      input_consume_wheel(void) { int v = s_wheel; s_wheel = 0; return v; }
 int      input_consume_super(void) { int v = s_super; s_super = 0; return v; }
 int      input_consume_esc(void) { int v = s_esc; s_esc = 0; return v; }
 int      input_consume_lock(void) { int v = s_lock; s_lock = 0; return v; }
+int      input_consume_snap(void) { int v = s_snap; s_snap = 0; return v; }
+int      input_consume_typed(void)
+{
+    if (!s_typed_n) return 0;
+    int k = s_typed[0];
+    memmove(s_typed, s_typed + 1, sizeof(int) * (size_t)--s_typed_n);
+    return k;
+}
 void     input_set_kbd_grab(int on) { s_grab = on; }
 
 int translate_key(uint16_t code, uint32_t mods, int32_t value)
@@ -220,6 +232,11 @@ static int handle_super(uint16_t code, int32_t value)
             s_eat_l = 1;
             return 1;
         }
+        if (!s_sink && (code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN ||
+                        code == KEY_D || code == KEY_Q || code == KEY_ENTER)) {
+            s_snap = code;
+            return 1;
+        }
     }
     return 0;
 }
@@ -254,6 +271,10 @@ int input_pump_keyboard(void)
                 s_tab_flag = 1;
             else if (s_grab) {
                 if (ev.code == KEY_ESC && ev.value == 1) s_esc = 1;
+                else if (ev.value && s_typed_n < 16) {
+                    int k = translate_key((uint16_t)ev.code, s_mods, ev.value);
+                    if (k) s_typed[s_typed_n++] = k;
+                }
             }
             else {
                 int k = translate_key((uint16_t)ev.code, s_mods, ev.value);

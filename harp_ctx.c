@@ -29,6 +29,12 @@ static const row_t item_rows[] = {
     {"New Folder", CTX_NEW_FOLDER}, {"New File", CTX_NEW_FILE}, {0, 0},
     {"Delete", CTX_DELETE}};
 
+static const row_t app_rows[] = {
+    {"Open", CTX_RUN}, {"Run with Extra Power", CTX_ADMIN}, {0, 0}, {"Pin to Dock", CTX_PIN}};
+
+static const row_t pinned_rows[] = {
+    {"Open", CTX_RUN}, {"Run with Extra Power", CTX_ADMIN}, {0, 0}, {"Unpin from Dock", CTX_PIN}};
+
 static const row_t *rows;
 static int row_count, open_flag, ox, oy, height, hover = -1, armed;
 
@@ -66,9 +72,10 @@ void ctx_close(void)
 void ctx_open(int x, int y, int on_item)
 {
     ctx_close();
-    rows = on_item ? item_rows : desk_rows;
-    row_count = on_item ? (int)(sizeof(item_rows) / sizeof(item_rows[0]))
-                        : (int)(sizeof(desk_rows) / sizeof(desk_rows[0]));
+    rows = on_item == 3 ? pinned_rows : on_item == 2 ? app_rows : on_item ? item_rows : desk_rows;
+    row_count = on_item >= 2 ? (int)(sizeof(app_rows) / sizeof(app_rows[0]))
+                : on_item    ? (int)(sizeof(item_rows) / sizeof(item_rows[0]))
+                             : (int)(sizeof(desk_rows) / sizeof(desk_rows[0]));
     oy = 0;
     height = row_y(row_count) + PAD;
     ox = x + CTX_W + 8 > (int)SCR_W ? x - CTX_W : x;

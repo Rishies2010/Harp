@@ -45,6 +45,7 @@
 
 #include "harp_platform.h"
 #include "harp_lock.h"
+#include "harp_shell.h"
 #include <dirent.h>
 #include <signal.h>
 #include "harp_proto.h"
@@ -385,6 +386,8 @@ static int save_screenshot(void)
     }
 
     int ok = stbi_write_png(path, (int)fb.width, (int)fb.height, 4, rgba, (int)fb.width * 4);
+    if (ok)
+        shell_notify(0, "Screenshot saved", strrchr(path, '/') + 1);
     free(rgba);
     return ok;
 }
@@ -799,6 +802,8 @@ static void bake_bgbuf(void)
     }
 }
 
+static void pins(int save);
+
 static void poll_ipc(void)
 {
     if (!ev_sock)
@@ -965,6 +970,21 @@ static void poll_ipc(void)
                 break;
             }
         }
+        else if (msg.type == WM_MSG_NOTIFY || msg.type == WM_MSG_NOTIFY_BODY || msg.type == WM_MSG_TRAY_SET)
+        {
+            msg.title[63] = 0;
+            if (msg.type == WM_MSG_NOTIFY)
+            {
+                shell_notify(msg.pid, msg.title, "");
+                play_sfx("notify");
+            }
+            else if (msg.type == WM_MSG_NOTIFY_BODY)
+                shell_body(msg.pid, msg.title);
+            else
+                shell_tray_set(msg.pid, msg.title, (uint32_t)msg.x);
+        }
+        else if (msg.type == WM_MSG_TRAY_REMOVE)
+            shell_tray_remove(msg.pid);
         else if (msg.type == WM_MSG_RELOAD_BG)
         {
             reload_wallpaper();
@@ -972,6 +992,7 @@ static void poll_ipc(void)
         else if (msg.type == WM_MSG_RELOAD_DOCK)
         {
             load_launcher_cfg();
+            pins(0);
             damage_all();
         }
     }
@@ -1500,6 +1521,159 @@ static void logout_session(void)
     exit(HARP_EXIT_LOGOUT);
 }
 
+static void minimize_window(int idx);
+static void restore_window(int idx);
+
+static struct { int on, x, y, w, h; } snaps[MAX_WINDOWS];
+
+static void resize_to(window_t *w, int nw, int nh)
+{
+    if (!w->resizable)
+        return;
+    harp_event_t ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = HARP_EVENT_RESIZE;
+    ev.w = nw;
+    ev.h = nh;
+    send_window_event(w, &ev);
+    w->rq_w = nw;
+    w->rq_h = nh;
+    w->rq_t = anim_now();
+}
+
+static void snap_window(int idx, int code)
+{
+    window_t *w = &windows[idx];
+    if (code == KEY_DOWN)
+    {
+        if (!snaps[idx].on)
+        {
+            minimize_window(idx);
+            return;
+        }
+        snaps[idx].on = 0;
+        w->x = snaps[idx].x;
+        w->y = snaps[idx].y;
+        resize_to(w, snaps[idx].w, snaps[idx].h);
+    }
+    else
+    {
+        if (!snaps[idx].on)
+            snaps[idx] = (__typeof__(snaps[0])){1, w->x, w->y, w->w, w->h};
+        w->x = code == KEY_RIGHT ? (int)SCR_W / 2 : 0;
+        w->y = 0;
+        resize_to(w, code == KEY_UP ? (int)SCR_W : (int)SCR_W / 2, dash_area_top() - TITLEBAR_H);
+    }
+    damage_all();
+}
+
+static void show_desktop(void)
+{
+    static int hidden[MAX_WINDOWS];
+    int any = 0;
+    for (int i = 0; i < MAX_WINDOWS; i++)
+        any |= windows[i].active && !windows[i].minimized;
+    for (int i = 0; i < MAX_WINDOWS; i++)
+    {
+        if (any)
+        {
+            hidden[i] = windows[i].active && !windows[i].minimized;
+            if (hidden[i])
+                minimize_window(i);
+        }
+        else if (hidden[i] && windows[i].active)
+            restore_window(i);
+    }
+}
+
+static void shortcut_key(int code)
+{
+    int f = focused_win;
+    int usable = f >= 0 && windows[f].active && !windows[f].minimized;
+    if (code == KEY_D)
+        show_desktop();
+#ifndef HARP_BUILD_LINUX
+    else if (code == KEY_ENTER)
+    {
+        char path[560];
+        snprintf(path, sizeof(path), "%s/bin/console", drive_root);
+        char *argv[] = {path, NULL};
+        int pid = zen_spawn(path, argv);
+        if (pid > 0)
+            zen_set_focus(pid);
+    }
+    else if (code == KEY_Q && usable)
+        send_close_req(f);
+#endif
+    else if (usable && (code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN))
+        snap_window(f, code);
+}
+
+static void run_elevated(int idx)
+{
+    launcher_app_t *app = &launcher_apps[idx];
+    const char *name = app->name[0] ? app->name : app->label;
+#ifdef HARP_BUILD_LINUX
+    (void)name;
+    harp_linux_elevate(app->path);
+#else
+    char why[96], argsbuf[96];
+    snprintf(why, sizeof(why), "Run %s with extra power", name);
+    snprintf(argsbuf, sizeof(argsbuf), "%s", app->args);
+    char *argv[32] = {"/bin/uac", "-d", why, "--", "/bin/sh", "-c", "\"$0\" \"$@\" >/dev/null 2>&1 &", app->path};
+    split_args(argsbuf, argv + 8, 8);
+    int pid = zen_spawn("/bin/uac", argv);
+    if (pid > 0)
+        zen_set_focus(pid);
+#endif
+}
+
+static void dock_rebuild(void)
+{
+    dock_count = 0;
+    for (int i = 0; i < launcher_app_count; i++)
+        if (launcher_apps[i].dock)
+            dock_idx[dock_count++] = i;
+    damage_all();
+}
+
+static void pins(int save)
+{
+    char path[600], line[160];
+    snprintf(path, sizeof(path), "%s/lib/harp/pins.cfg", drive_root);
+    FILE *fp = fopen(path, save ? "w" : "r");
+    if (!fp)
+        return;
+    if (save)
+        for (int i = 0; i < launcher_app_count; i++)
+            fprintf(fp, "%d %s\n", launcher_apps[i].dock, launcher_apps[i].name);
+    else
+        while (fgets(line, sizeof(line), fp))
+        {
+            line[strcspn(line, "\n")] = 0;
+            for (int i = 0; i < launcher_app_count && line[0] && line[1]; i++)
+                if (!strcmp(launcher_apps[i].name, line + 2))
+                    launcher_apps[i].dock = line[0] == '1';
+        }
+    fclose(fp);
+    if (!save)
+        dock_rebuild();
+}
+
+static void tray_activate(uint32_t pid)
+{
+    for (int i = 0; i < MAX_WINDOWS; i++)
+        if (windows[i].active && windows[i].pid == pid)
+        {
+            harp_event_t ev;
+            memset(&ev, 0, sizeof(ev));
+            ev.type = HARP_EVENT_TRAY;
+            send_window_event(&windows[i], &ev);
+            restore_window(i);
+            return;
+        }
+}
+
 static void minimize_window(int idx)
 {
     windows[idx].minimized = 1;
@@ -1555,6 +1729,7 @@ int main(int argc, char *argv[])
         build_bg_cfg_path();
         ensure_launcher_cfg();
         load_launcher_cfg();
+        pins(0);
         desktop_scan(drive_root);
         if (argc == 2)
         {
@@ -1677,6 +1852,7 @@ int main(int argc, char *argv[])
     int prev_mx = -1, prev_my = -1;
     time_t clock_sec = 0;
     int ctx_swallow = 0;
+    int ctx_app = 0;
     int reap_tick = 0;
     int hover_slot = -1;
     while (1)
@@ -1716,6 +1892,19 @@ int main(int argc, char *argv[])
         if (input_consume_lock())
             lock_session();
         input_set_kbd_grab(menu_is_visible() || ctx_is_open());
+        for (int k; (k = input_consume_typed());)
+        {
+            int app = menu_type(k);
+            if (app >= 0)
+            {
+                launch_launcher_app(app);
+                menu_close();
+            }
+        }
+        for (int code = input_consume_snap(); code; code = 0)
+            shortcut_key(code);
+        menu_pointer((int)mx, (int)my, btn & 1);
+        shell_step(anim_now());
         if (input_consume_esc())
         {
             ctx_close();
@@ -1772,7 +1961,16 @@ int main(int argc, char *argv[])
             if (ctx_is_open())
                 ctx_hover((int)mx, (int)my);
         }
-        if ((btn & 4) && !(prev_btn & 4) && !menu_is_visible())
+        int pick = -1;
+        if ((btn & 4) && !(prev_btn & 4))
+            pick = menu_is_visible() ? menu_app_at((int)mx, (int)my) : launcher_btn_at((int)mx, (int)my);
+        if (pick >= 0)
+        {
+            ctx_app = pick;
+            ctx_open((int)mx, (int)my, launcher_apps[pick].dock ? 3 : 2);
+            ctx_swallow = 1;
+        }
+        else if ((btn & 4) && !(prev_btn & 4) && !menu_is_visible())
         {
             int x = (int)mx, y = (int)my;
             int desktop = win_at(x, y) < 0 && y < dash_area_top() && screenshot_btn_at(x, y) < 0 &&
@@ -1789,13 +1987,36 @@ int main(int argc, char *argv[])
         {
             drag_win = -1;
             int consumed = 0;
-            if (ctx_is_open())
+            uint32_t from = 0;
+            if (!ctx_is_open() && shell_click((int)mx, (int)my, &from))
+            {
+                if (from)
+                    tray_activate(from);
+                consumed = 1;
+                ctx_swallow = 1;
+            }
+            else if (ctx_is_open())
             {
                 int action = ctx_click((int)mx, (int)my);
                 if (action == CTX_SCREENSHOT)
                 {
                     compose_pending();
                     save_screenshot();
+                }
+                else if (action == CTX_RUN || action == CTX_ADMIN || action == CTX_PIN)
+                {
+                    if (action == CTX_PIN)
+                    {
+                        launcher_apps[ctx_app].dock = !launcher_apps[ctx_app].dock;
+                        dock_rebuild();
+                        pins(1);
+                    }
+                    else if (action == CTX_RUN)
+                        launch_launcher_app(ctx_app);
+                    else
+                        run_elevated(ctx_app);
+                    if (action != CTX_PIN)
+                        menu_close();
                 }
                 else if (action != CTX_NONE)
                     desktop_action(action);
@@ -1912,6 +2133,18 @@ int main(int argc, char *argv[])
                     }
                     else if (titlebar_at(clicked, (int)mx, (int)my) && already)
                     {
+                        static int last_win = -1;
+                        static uint32_t last_at;
+                        if (last_win == clicked && anim_now() - last_at < 400)
+                        {
+                            snap_window(clicked, snaps[clicked].on ? KEY_DOWN : KEY_UP);
+                            last_win = -1;
+                        }
+                        else
+                        {
+                            last_win = clicked;
+                            last_at = anim_now();
+                        }
                         drag_win = clicked;
                         drag_start_x = (int)mx;
                         drag_start_y = (int)my;

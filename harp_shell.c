@@ -1,0 +1,304 @@
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "harp_shell.h"
+#include "harp_wm.h"
+#include "harp_draw.h"
+#include "harp_anim.h"
+
+#define NOTES 16
+#define TOASTS 3
+#define TRAYS 8
+#define TOAST_W 320
+#define TOAST_H 64
+#define TOAST_MS 5000
+#define ROW 52
+#define SHOWN 6
+#define CELL 30
+
+typedef struct
+{
+    uint32_t pid, born;
+    char title[64], body[64];
+    int live;
+} note_t;
+
+typedef struct
+{
+    uint32_t pid, rgb;
+    char icon[24];
+} tray_t;
+
+static note_t notes[NOTES];
+static tray_t trays[TRAYS];
+static int count, tray_count, panel, unread;
+
+static int tray_x(void)
+{
+    int x = 0;
+    start_dash_layout(&x, NULL, NULL);
+    return x - DASH_GAP - shell_tray_width();
+}
+
+int shell_tray_width(void)
+{
+    return 16 + (tray_count + 1) * CELL;
+}
+
+static void toast_area(void)
+{
+    damage_rect((int)SCR_W - TOAST_W - 60, 0, TOAST_W + 60, TOASTS * (TOAST_H + 8) + 50);
+}
+
+static int panel_height(void)
+{
+    int n = count < SHOWN ? count : SHOWN;
+    return 44 + (n ? n * ROW : ROW) + 8;
+}
+
+static void panel_box(int *x, int *y, int *w, int *h)
+{
+    *w = TOAST_W;
+    *h = panel_height();
+    *x = tray_x() + shell_tray_width() - TOAST_W;
+    *y = dash_area_top() - *h - 10;
+}
+
+static void panel_area(void)
+{
+    damage_rect((int)SCR_W - TOAST_W - 160, dash_area_top() - 44 - SHOWN * ROW - 60, TOAST_W + 160, 44 + SHOWN * ROW + 80);
+}
+
+static void tray_area(void)
+{
+    damage_rect(0, dash_area_top() - 14, (int)SCR_W, (int)SCR_H - dash_area_top() + 14);
+}
+
+void shell_notify(uint32_t pid, const char *title, const char *body)
+{
+    memmove(notes + 1, notes, sizeof(note_t) * (NOTES - 1));
+    memset(notes, 0, sizeof(note_t));
+    notes[0].pid = pid;
+    notes[0].born = anim_now();
+    notes[0].live = 1;
+    snprintf(notes[0].title, sizeof(notes[0].title), "%.63s", title);
+    snprintf(notes[0].body, sizeof(notes[0].body), "%.63s", body);
+    if (count < NOTES)
+        count++;
+    unread = !panel;
+    toast_area();
+    panel_area();
+    tray_area();
+}
+
+void shell_body(uint32_t pid, const char *body)
+{
+    if (!count || notes[0].pid != pid)
+        return;
+    snprintf(notes[0].body, sizeof(notes[0].body), "%.63s", body);
+    toast_area();
+    panel_area();
+}
+
+void shell_tray_set(uint32_t pid, const char *spec, uint32_t rgb)
+{
+    int i = 0;
+    while (i < tray_count && trays[i].pid != pid)
+        i++;
+    if (i == TRAYS)
+        return;
+    if (i == tray_count)
+        tray_count++;
+    trays[i].pid = pid;
+    trays[i].rgb = rgb ? rgb : 0xFFFFFF;
+    snprintf(trays[i].icon, sizeof(trays[i].icon), "%.23s", spec);
+    tray_area();
+}
+
+void shell_tray_remove(uint32_t pid)
+{
+    for (int i = 0; i < tray_count; i++)
+        if (trays[i].pid == pid)
+        {
+            tray_area();
+            memmove(trays + i, trays + i + 1, sizeof(tray_t) * (size_t)(tray_count - i - 1));
+            tray_count--;
+            return;
+        }
+}
+
+int shell_rect(int i, int *x, int *y, int *w, int *h)
+{
+    if (i == 0)
+    {
+        int n = 0;
+        for (int k = 0; k < count && n < TOASTS; k++)
+            n += notes[k].live;
+        *x = (int)SCR_W - TOAST_W - 16, *y = 16, *w = TOAST_W, *h = n * (TOAST_H + 8);
+        return n > 0;
+    }
+    panel_box(x, y, w, h);
+    return panel;
+}
+
+static int inside(int px, int py, int x, int y, int w, int h)
+{
+    return px >= x && px < x + w && py >= y && py < y + h;
+}
+
+int shell_click(int px, int py, uint32_t *pid)
+{
+    int x, y, w, h;
+    *pid = 0;
+    for (int i = 0, n = 0; i < count && n < TOASTS; i++)
+    {
+        if (!notes[i].live)
+            continue;
+        if (inside(px, py, (int)SCR_W - TOAST_W - 16, 16 + n++ * (TOAST_H + 8), TOAST_W, TOAST_H))
+        {
+            notes[i].live = 0;
+            *pid = notes[i].pid;
+            toast_area();
+            return 1;
+        }
+    }
+    int tx = tray_x(), tw = shell_tray_width();
+    if (inside(px, py, tx, dash_area_top(), tw, DASH_H))
+    {
+        int cell = (px - tx - 8) / CELL;
+        if (cell >= 0 && cell < tray_count)
+            *pid = trays[cell].pid;
+        else
+        {
+            panel = !panel;
+            unread = 0;
+            panel_area();
+            tray_area();
+        }
+        return 1;
+    }
+    if (!panel)
+        return 0;
+    panel_box(&x, &y, &w, &h);
+    panel_area();
+    if (!inside(px, py, x, y, w, h))
+    {
+        panel = 0;
+        return 0;
+    }
+    if (py < y + 44 && px > x + w - 90)
+    {
+        count = 0;
+        toast_area();
+    }
+    return 1;
+}
+
+void shell_step(uint32_t now)
+{
+    for (int i = 0; i < count; i++)
+    {
+        uint32_t age = now - notes[i].born;
+        if (!notes[i].live)
+            continue;
+        if (age > TOAST_MS)
+            notes[i].live = 0;
+        if (age < 300 || !notes[i].live)
+            toast_area();
+    }
+}
+
+static void card(int x, int y, int w, int h)
+{
+    bb_shadow(x, y, w, h, 14, 20, 8, 120);
+    bb_rrect_backdrop(x, y, w, h, 14);
+    bb_rrect_a(x, y, w, h, 14, 0xC81C1E24u, ROUND_ALL);
+    bb_rrect_ring(x, y, w, h, 14, 0x2EFFFFFFu);
+}
+
+static void note_text(const note_t *n, int x, int y, int w)
+{
+    char line[80];
+    fit_text(line, sizeof(line), n->title, w, 14);
+    bb_text_at(x, text_baseline(y, 20, 14), 14, 0xF2F4F6, line);
+    fit_text(line, sizeof(line), n->body, w, 12);
+    bb_text_at(x, text_baseline(y + 22, 16, 12), 12, 0x9AA0A8, line);
+}
+
+void shell_draw(void)
+{
+    draw_set_alpha(255);
+    int x = tray_x(), y = dash_area_top(), w = shell_tray_width();
+    dash_panel(x, y, w, DASH_H);
+    int cx = x + 8, cy = y + (DASH_H - 18) / 2;
+    for (int i = 0; i < tray_count; i++, cx += CELL)
+        draw_zicon(trays[i].icon, cx + 6, cy, 18, trays[i].rgb, 255);
+    draw_zicon("bell", cx + 6, cy, 18, 0xFFFFFF, 255);
+    if (unread)
+        bb_circle_a((float)(cx + 23), (float)(cy + 2), 4.0f, 0xFFFF453Au);
+    for (int i = 0, n = 0; i < count && n < TOASTS; i++)
+    {
+        if (!notes[i].live)
+            continue;
+        float in = ease_out_cubic(anim_clamp01((float)(anim_now() - notes[i].born) / 280.0f));
+        int tx = (int)SCR_W - TOAST_W - 16 + (int)((1.0f - in) * 40.0f), ty = 16 + n++ * (TOAST_H + 8);
+        draw_set_alpha((uint32_t)(in * 255.0f));
+        card(tx, ty, TOAST_W, TOAST_H);
+        note_text(&notes[i], tx + 16, ty + 13, TOAST_W - 32);
+        draw_set_alpha(255);
+    }
+    if (!panel)
+        return;
+    int px, py, pw, ph;
+    panel_box(&px, &py, &pw, &ph);
+    card(px, py, pw, ph);
+    bb_text_at(px + 16, text_baseline(py + 10, 24, 15), 15, 0xF2F4F6, "Notifications");
+    bb_text_at(px + pw - 76, text_baseline(py + 10, 24, 12), 12, 0x0A84FF, "Clear All");
+    if (!count)
+        bb_text_at(px + 16, text_baseline(py + 44, ROW, 13), 13, 0x9AA0A8, "Nothing new");
+    for (int i = 0; i < count && i < SHOWN; i++)
+    {
+        bb_rect_a(px + 16, py + 42 + i * ROW, pw - 32, 1, 0x1EFFFFFFu);
+        note_text(&notes[i], px + 16, py + 50 + i * ROW, pw - 32);
+    }
+}
+
+int volume_get(void)
+{
+#ifdef HARP_BUILD_LINUX
+    FILE *f = popen("wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null", "r");
+    float v = -1.0f;
+    if (f && fscanf(f, "Volume: %f", &v) != 1)
+        v = -1.0f;
+    if (f)
+        pclose(f);
+    return v < 0 ? -1 : v > 1.0f ? 100 : (int)(v * 100.0f + 0.5f);
+#else
+    uint32_t v = 0;
+    int fd = open("/dev/dsp", O_WRONLY);
+    if (fd < 0)
+        return -1;
+    int ok = zen_ioctl(fd, 0x4104, &v) >= 0;
+    close(fd);
+    return ok ? (int)(v > 100 ? 100 : v) : -1;
+#endif
+}
+
+void volume_set(int pct)
+{
+#ifdef HARP_BUILD_LINUX
+    char cmd[80];
+    snprintf(cmd, sizeof(cmd), "wpctl set-volume @DEFAULT_AUDIO_SINK@ %d%% &", pct);
+    if (system(cmd))
+        perror("wpctl");
+#else
+    uint32_t v = (uint32_t)pct;
+    int fd = open("/dev/dsp", O_WRONLY);
+    if (fd < 0)
+        return;
+    zen_ioctl(fd, 0x4103, &v);
+    close(fd);
+#endif
+}

@@ -51,6 +51,8 @@ int input_consume_wheel(void);
 int input_consume_super(void);
 int input_consume_esc(void);
 int input_consume_lock(void);
+int input_consume_snap(void);
+int input_consume_typed(void);
 void input_set_kbd_grab(int on);
 
 int translate_key(uint16_t code, uint32_t modifiers, int32_t value);

@@ -53,3 +53,6 @@ int  menu_step(uint32_t now);
 void menu_draw(void);
 void menu_rect(int *x, int *y, int *w, int *h);
 void menu_tick_second(void);
+int  menu_app_at(int mx, int my);
+void menu_pointer(int mx, int my, int down);
+int  menu_type(int key);

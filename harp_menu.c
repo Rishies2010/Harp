@@ -30,6 +30,8 @@
  * 
  */
 #include <string.h>
+#include <strings.h>
+#include "harp_shell.h"
 #include <stdio.h>
 #include <math.h>
 #include <sys/time.h>
@@ -60,6 +62,21 @@ static float m_p = 0.0f;
 static int m_last_off = 0;
 static float s_cur = 0.0f, s_tgt = 0.0f;
 static int hover_cell = -1, hover_btn = 0;
+static char query[32];
+static int vis[MAX_LAUNCH_APPS], vis_count, volume = -1, sliding;
+
+static void filter(void)
+{
+    vis_count = 0;
+    size_t n = strlen(query);
+    for (int i = 0; i < launcher_app_count; i++) {
+        const char *name = launcher_apps[i].name[0] ? launcher_apps[i].name : launcher_apps[i].label;
+        int hit = !n;
+        for (const char *p = name; !hit && *p; p++)
+            hit = !strncasecmp(p, query, n);
+        if (hit) vis[vis_count++] = i;
+    }
+}
 static zen_powerinfo_t pinfo;
 static uint32_t last_poll = 0;
 static int have_power = 0;
@@ -108,7 +125,7 @@ static int slide_offset(void)
 
 static float max_scroll(const layout_t *L)
 {
-    int rows = (launcher_app_count + MN_COLS - 1) / MN_COLS;
+    int rows = (vis_count + MN_COLS - 1) / MN_COLS;
     float m = (float)(rows * MN_CELL_H - L->gh);
     return m < 0.0f ? 0.0f : m;
 }
@@ -141,6 +158,10 @@ void menu_open(void)
     hover_cell = -1;
     hover_btn = 0;
     poll_power(m_t0);
+    query[0] = 0;
+    filter();
+    volume = volume_get();
+    sliding = 0;
     damage_menu(slide_offset());
 }
 
@@ -185,7 +206,7 @@ static int cell_at(const layout_t *L, int mx, int my)
     if (col >= MN_COLS) return -1;
     int row = (my - L->gy + (int)s_cur) / MN_CELL_H;
     int idx = row * MN_COLS + col;
-    return idx < launcher_app_count ? idx : -1;
+    return idx < vis_count ? idx : -1;
 }
 
 static int btn_x(const layout_t *L, int i)
@@ -222,6 +243,8 @@ void menu_hover(int mx, int my)
     }
 }
 
+void menu_pointer(int mx, int my, int down);
+
 int menu_click(int mx, int my, int *app_idx)
 {
     if (!menu_is_open()) return MENU_NONE;
@@ -229,13 +252,52 @@ int menu_click(int mx, int my, int *app_idx)
     build_layout(&L, slide_offset());
     if (mx < L.px || mx >= L.px + L.pw || my < L.py || my >= L.py + L.ph) return MENU_OUTSIDE;
     int c = cell_at(&L, mx, my);
-    if (c >= 0) { if (app_idx) *app_idx = c; return MENU_LAUNCH; }
+    if (c >= 0) { if (app_idx) *app_idx = vis[c]; return MENU_LAUNCH; }
+    if (volume >= 0 && my >= btn_y(&L) - 28 && my < btn_y(&L) - 6 && mx >= L.rx + 36) { sliding = 1; menu_pointer(mx, my, 1); return MENU_INSIDE; }
     int b = btn_at(&L, mx, my);
     if (b == 1) return MENU_LOCK;
     if (b == 2) return MENU_LOGOUT;
     if (b == 3) return MENU_RESTART;
     if (b == 4) return MENU_SHUTDOWN;
     return MENU_INSIDE;
+}
+
+int menu_app_at(int mx, int my)
+{
+    if (!menu_is_open()) return -1;
+    layout_t L;
+    build_layout(&L, slide_offset());
+    int c = cell_at(&L, mx, my);
+    return c >= 0 ? vis[c] : -1;
+}
+
+void menu_pointer(int mx, int my, int down)
+{
+    (void)my;
+    if (!down) sliding = 0;
+    if (!sliding || !menu_is_open()) return;
+    layout_t L;
+    build_layout(&L, 0);
+    int v = (mx - (L.rx + 46)) * 100 / (L.rw - 66);
+    v = v < 0 ? 0 : v > 100 ? 100 : v;
+    if (v == volume) return;
+    volume = v;
+    volume_set(v);
+    damage_rect(L.rx, L.card_y, L.rw, L.card_h);
+}
+
+int menu_type(int key)
+{
+    if (!menu_is_open()) return -1;
+    size_t n = strlen(query);
+    if (key == '\n') return query[0] && vis_count ? vis[0] : -1;
+    if (key == '\b') { if (n) query[n - 1] = 0; }
+    else if (key >= 32 && key < 127 && n < sizeof(query) - 1) { query[n] = (char)key; query[n + 1] = 0; }
+    else return -1;
+    filter();
+    s_cur = s_tgt = 0.0f;
+    damage_menu(0);
+    return -1;
 }
 
 void menu_tick_second(void)
@@ -395,6 +457,13 @@ static void draw_status_card(const layout_t *L)
     int tx = (have_power && (pinfo.flags & ZEN_POWER_BATTERY) && pinfo.percent >= 0) ? 56 : 46;
     fit_text(fitb, sizeof(fitb), buf, w - tx - 16, 14);
     bb_text_at(x + tx, text_baseline(by, 22, 14), 14, 0xF2F4F6, fitb);
+    if (volume >= 0) {
+        int vx = L->rx + 46, vy = btn_y(L) - 17, vw = L->rw - 66;
+        draw_zicon("volume-2", L->rx + 16, vy - 6, 18, 0xFFFFFF, 255);
+        bb_rrect_a(vx, vy, vw, 6, 3, 0x30FFFFFFu, ROUND_ALL);
+        bb_rrect_a(vx, vy, 6 + (vw - 6) * volume / 100, 6, 3, 0xFF0A84FFu, ROUND_ALL);
+        bb_circle_a((float)(vx + 3 + (vw - 6) * volume / 100), (float)(vy + 3), 8.0f, 0xFFFFFFFFu);
+    }
     static const char *names[4] = {"Lock", "Log out", "Restart", "Shut down"};
     int bty = btn_y(L);
     for (int i = 0; i < 4; i++) {
@@ -415,12 +484,12 @@ static void draw_app_grid(const layout_t *L)
     draw_push_clip(L->gx - 6, L->gy, L->gw + 12, L->gh, save);
     int cw = L->gw / MN_COLS;
     int sc = (int)s_cur;
-    for (int i = 0; i < launcher_app_count; i++) {
+    for (int i = 0; i < vis_count; i++) {
         int col = i % MN_COLS, row = i / MN_COLS;
         int cx = L->gx + col * cw, cy = L->gy + row * MN_CELL_H - sc;
         if (cy + MN_CELL_H < L->gy || cy > L->gy + L->gh) continue;
-        launcher_app_t *app = &launcher_apps[i];
-        if (i == hover_cell) bb_rrect_a(cx + 2, cy + 2, cw - 4, MN_CELL_H - 4, 14, 0x2CFFFFFFu, ROUND_ALL);
+        launcher_app_t *app = &launcher_apps[vis[i]];
+        if (i == hover_cell || (query[0] && !i)) bb_rrect_a(cx + 2, cy + 2, cw - 4, MN_CELL_H - 4, 14, 0x2CFFFFFFu, ROUND_ALL);
         int ix = cx + (cw - MN_ICON) / 2, iy = cy + 10;
         if (app->icon_menu) {
             img_shadow((const img_t *)app->icon_menu, ix, iy, MN_ICON, 2, 4, 8, 130);
@@ -466,7 +535,9 @@ void menu_draw(void)
     bb_rrect_a(L.px, L.py, L.pw, L.ph, MN_R, 0xA6101216u, ROUND_ALL);
     bb_rrect_ring(L.px, L.py, L.pw, L.ph, MN_R, 0x2EFFFFFFu);
     bb_rect_a(L.px + L.lw, L.py + MN_PAD, 1, L.ph - MN_PAD * 2, 0x22FFFFFFu);
-    bb_text_at(L.gx + 6, text_baseline(L.py + MN_PAD, 22, 15), 15, 0xF2F4F6, "Apps");
+    bb_text_at(L.gx + 6, text_baseline(L.py + MN_PAD, 22, 15), 15, 0xF2F4F6, query[0] ? query : "Apps");
+    if (!query[0])
+        bb_text_at(L.gx + L.gw - text_w_sz("Type to search", 12), text_baseline(L.py + MN_PAD, 22, 12), 12, 0x6E747C, "Type to search");
     draw_app_grid(&L);
     draw_clock_face(&L);
     draw_status_card(&L);

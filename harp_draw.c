@@ -38,6 +38,7 @@
 #include <time.h>
 
 #include "harp_draw.h"
+#include "harp_shell.h"
 #include "harp_wm.h"
 #include "harp_anim.h"
 #include "harp_menu.h"
@@ -749,7 +750,7 @@ void draw_window_t(const window_t *w, int focused)
     if (focused) bb_line_a(mcx - 3.0f, (float)bcy, mcx + 3.0f, (float)bcy, 1.6f, 0xE0FFFFFFu);
 }
 
-static void dash_panel(int x, int y, int w, int h)
+void dash_panel(int x, int y, int w, int h)
 {
     bb_shadow(x, y, w, h, DASH_R, 14, 6, 120);
     bb_rrect_backdrop(x, y, w, h, DASH_R);
@@ -969,6 +970,7 @@ static void compose_rect(const rect_t *r)
     menu_draw();
     draw_set_alpha(255);
     draw_dash();
+    shell_draw();
     draw_set_alpha(255);
     ctx_draw();
     dirty_mark(r->x, r->y, r->w, r->h);

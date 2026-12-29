@@ -22,6 +22,7 @@
 #include "harp_anim.h"
 #include "harp_draw.h"
 #include "harp_menu.h"
+#include "harp_shell.h"
 
 typedef struct
 {
@@ -51,9 +52,8 @@ static Window check;
 #define INTERN(a) a_##a = XInternAtom(dpy, #a, False);
 ATOMS(DECLARE)
 
-static const KeySym combos[] = {XK_Return, XK_q, XK_f, XK_Up, XK_l};
-static const KeySym media[] = {XF86XK_AudioRaiseVolume, XF86XK_AudioLowerVolume, XF86XK_AudioMute,
-                               XF86XK_MonBrightnessUp, XF86XK_MonBrightnessDown};
+static const KeySym combos[] = {XK_Return, XK_q, XK_f, XK_Up, XK_l, XK_Left, XK_Right, XK_Down, XK_d};
+static const KeySym media[] = {XF86XK_AudioRaiseVolume, XF86XK_AudioLowerVolume, XF86XK_AudioMute};
 
 static int find(Window win)
 {
@@ -287,10 +287,6 @@ static void shortcut(XKeyEvent *k)
         run("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-");
     else if (s == XF86XK_AudioMute)
         run("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
-    else if (s == XF86XK_MonBrightnessUp)
-        run("brightnessctl set 5%+");
-    else if (s == XF86XK_MonBrightnessDown)
-        run("brightnessctl set 5%-");
     if (modal)
         return;
     int f = focused_win;
@@ -302,8 +298,6 @@ static void shortcut(XKeyEvent *k)
         send_close_req(f);
     else if (s == XK_f)
         fullscreen(f, !clients[f].full);
-    else if (s == XK_Up)
-        maximize(f, !clients[f].max);
 }
 
 static void message(XClientMessageEvent *m)
@@ -560,7 +554,7 @@ static void events(void)
             else if (t == XI_RawMotion)
                 moved = 1;
             else if (d >= 1 && d <= 3)
-                emit(mouse[1], EV_KEY, d == 1 ? BTN_LEFT : d == 2 ? BTN_MIDDLE : BTN_RIGHT, t == XI_RawButtonPress);
+                moved = 1, emit(mouse[1], EV_KEY, d == 1 ? BTN_LEFT : d == 2 ? BTN_MIDDLE : BTN_RIGHT, t == XI_RawButtonPress);
             else if (t == XI_RawButtonPress && (d == 4 || d == 5))
                 emit(mouse[1], EV_REL, REL_WHEEL, d == 4 ? 1 : -1);
             XFreeEventData(dpy, &e.xcookie);
@@ -609,8 +603,12 @@ static void events(void)
         int x, y, wx, wy;
         unsigned int m;
         XQueryPointer(dpy, root, &r, &c, &x, &y, &wx, &wy, &m);
-        emit(mouse[1], EV_REL, REL_X, x - (int)input_ptr_x());
-        emit(mouse[1], EV_REL, REL_Y, y - (int)input_ptr_y());
+        static int sent_x = -1, sent_y;
+        if (sent_x < 0)
+            sent_x = (int)input_ptr_x(), sent_y = (int)input_ptr_y();
+        emit(mouse[1], EV_REL, REL_X, x - sent_x);
+        emit(mouse[1], EV_REL, REL_Y, y - sent_y);
+        sent_x = x, sent_y = y;
     }
 }
 
@@ -778,6 +776,12 @@ void harp_linux_pump(void)
         cover(input);
         popups(input);
     }
+    for (int k = 0; k < 2 && !modal; k++)
+    {
+        int x, y, w, h;
+        if (shell_rect(k, &x, &y, &w, &h))
+            area(input, x, y, w, h, 0);
+    }
     XFixesSetWindowShapeRegion(dpy, overlay, ShapeInput, 0, 0, input);
     XFixesDestroyRegion(dpy, input);
     int f = focused_win;
@@ -835,6 +839,18 @@ int zen_spawn(const char *path, char *const argv[])
         _exit(127);
     }
     return pid;
+}
+
+void harp_linux_elevate(const char *cmd)
+{
+    if (fork())
+        return;
+    setsid();
+    execlp("sh", "sh", "-c",
+           "t=$(command -v x-terminal-emulator konsole xfce4-terminal alacritty kitty xterm | head -n1); "
+           "exec \"$t\" -e sh -c 'exec sudo env DISPLAY=\"$DISPLAY\" XAUTHORITY=\"$XAUTHORITY\" sh -c \"$0\"' \"$0\"",
+           cmd, (char *)NULL);
+    _exit(127);
 }
 
 static int converse(int n, const struct pam_message **m, struct pam_response **out, void *data)

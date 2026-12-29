@@ -9,6 +9,9 @@ It started life inside the ZenOS tree and now lives here.
 - Movable, resizable windows, a dock and an app menu
 - Desktop icons, context menu, wallpapers, screenshots
 - Login and lock screen
+- Notifications and a system tray
+- Type to search in the app menu, right-click for extra power or dock pinning
+- Window snapping
 
 ## Keys
 
@@ -17,6 +20,10 @@ It started life inside the ZenOS tree and now lives here.
 | `Super`   | App menu       |
 | `Super+L` | Lock           |
 | `Alt+Tab` | Switch windows |
+| `Super+Arrows` | Snap |
+| `Super+D` | Show desktop |
+| `Super+Q` | Close |
+| `Super+Enter` | Terminal |
 | `Esc`     | Close the menu |
 
 ## Building
@@ -38,7 +45,7 @@ Then log out and pick **Harp** in your login manager. From a bare TTY, `startx /
 
 `make -f linux.mk run` opens it in a Xephyr window (install once first, for the assets).
 
-Extra keys on Linux: `Super+Enter` terminal, `Super+Q` close, `Super+F` fullscreen, `Super+Up` maximize. Volume and brightness keys use `wpctl` and `brightnessctl`. Put startup programs in `~/.config/harp/autostart`.
+Extra keys on Linux: `Super+F` fullscreen. Volume keys and the slider use `wpctl`. Put startup programs in `~/.config/harp/autostart`.
 
 ## Writing apps
 

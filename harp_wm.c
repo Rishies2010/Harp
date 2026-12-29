@@ -30,6 +30,7 @@
  * 
  */
 
+#include "harp_shell.h"
 #include "harp_wm.h"
 #include <string.h>
 #include <stdlib.h>
@@ -297,6 +298,7 @@ void wm_close_window(int idx)
     anim_ghost_spawn(w);
     if (w->evsock) socket_close(w->evsock);
     w->evsock = NULL;
+    shell_tray_remove(w->pid);
     socket_delete(w->evname);
     zen_shm_close(w->shmname);
     w->active  = 0;
@@ -370,7 +372,7 @@ int running_dash_layout(int *x, int *y, int *w, int *visible_count)
     if (launcher_dash_layout(&lx, NULL, &lw)) left_limit = lx + lw + DASH_GAP;
     int start_x = 0;
     start_dash_layout(&start_x, NULL, NULL);
-    int right_limit = start_x - DASH_GAP;
+    int right_limit = start_x - DASH_GAP * 2 - shell_tray_width();
     int available = right_limit - left_limit;
     if (active_count == 0 || available < DASH_PAD * 2 + BTN_W) {
         if (x) *x = right_limit;

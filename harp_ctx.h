@@ -2,6 +2,9 @@
 
 enum
 {
+#define CTX_RUN 100
+#define CTX_ADMIN 101
+#define CTX_PIN 102
     CTX_NONE,
     CTX_OPEN,
     CTX_SHOW,
