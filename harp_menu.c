@@ -458,8 +458,8 @@ static void draw_status_card(const layout_t *L)
     fit_text(fitb, sizeof(fitb), buf, w - tx - 16, 14);
     bb_text_at(x + tx, text_baseline(by, 22, 14), 14, 0xF2F4F6, fitb);
     if (volume >= 0) {
-        int vx = L->rx + 46, vy = btn_y(L) - 17, vw = L->rw - 66;
-        draw_zicon("volume-2", L->rx + 16, vy - 6, 18, 0xFFFFFF, 255);
+        int vx = L->rx + 46, vy = btn_y(L) - 23, vw = L->rw - 66;
+        draw_zicon("volume", L->rx + 16, vy - 6, 18, 0xFFFFFF, 255);
         bb_rrect_a(vx, vy, vw, 6, 3, 0x30FFFFFFu, ROUND_ALL);
         bb_rrect_a(vx, vy, 6 + (vw - 6) * volume / 100, 6, 3, 0xFF0A84FFu, ROUND_ALL);
         bb_circle_a((float)(vx + 3 + (vw - 6) * volume / 100), (float)(vy + 3), 8.0f, 0xFFFFFFFFu);
