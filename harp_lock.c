@@ -436,7 +436,15 @@ int lock_run(uint32_t *fb, uint32_t pitch, uint32_t *back, int greeter, char *us
         bb_rect_a(0, 0, (int)SCR_W, (int)SCR_H, 0xFF101218);
     bb_rect_a(0, 0, (int)SCR_W, (int)SCR_H, 0x20000000);
     if (!clock_font)
+        {
+#ifdef HARP_BUILD_LINUX
+        char face[560];
+        snprintf(face, sizeof(face), "%s%s", harp_linux_root(), CLOCK_FONT);
+        clock_font = font_load(face);
+#else
         clock_font = font_load(CLOCK_FONT);
+#endif
+    }
     zen_powerinfo(&power);
     memcpy(base, back, bytes);
     frost = (uint32_t *)malloc(bytes);

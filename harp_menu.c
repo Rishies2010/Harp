@@ -33,6 +33,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <sys/time.h>
+#include <time.h>
 
 #include "harp_menu.h"
 #include "harp_draw.h"
@@ -322,6 +323,9 @@ static void draw_clock_face(const layout_t *L)
 {
     struct timeval tv;
     gettimeofday(&tv, NULL);
+#ifdef HARP_BUILD_LINUX
+    tv.tv_sec += localtime(&tv.tv_sec)->tm_gmtoff;
+#endif
     int sec = (int)(tv.tv_sec % 86400);
     int hh = sec / 3600, mm = (sec % 3600) / 60, ss = sec % 60;
     int avail_h = L->clk_h - 46;

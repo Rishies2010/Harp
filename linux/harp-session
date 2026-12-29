@@ -1,0 +1,5 @@
+#!/bin/sh
+cd "$HOME" || exit 1
+[ -f "$HOME/.Xresources" ] && xrdb -merge "$HOME/.Xresources"
+[ -x "$HOME/.config/harp/autostart" ] && "$HOME/.config/harp/autostart" &
+exec "$(dirname "$0")/harp-linux"

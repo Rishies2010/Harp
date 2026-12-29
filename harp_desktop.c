@@ -24,7 +24,7 @@
 
 typedef struct
 {
-    char name[64], path[192], exec[128];
+    char name[64], path[832], exec[640];
     int dir;
     img_t *icon;
 } item_t;
@@ -33,11 +33,11 @@ static item_t items[MAX_ITEMS];
 static int count, selected = -1;
 static unsigned long signature;
 static uint64_t last_click;
-static char drive[32], desk[64];
+static char drive[512], desk[560];
 
 static img_t *icon_load(const char *sub, const char *name)
 {
-    char path[192];
+    char path[640];
     snprintf(path, sizeof(path), "%s/lib/harp/%s/%s.png", drive, sub, name);
     return img_load_png(path, ICON, ICON);
 }
@@ -110,7 +110,7 @@ static unsigned long hash(unsigned long h, const char *s)
 
 static void seed_desktop(const char *root)
 {
-    char skel[128];
+    char skel[576];
     snprintf(skel, sizeof(skel), "%s/lib/harp/skel", root);
     DIR *d = opendir(skel);
     if (!d || mkdir(desk, 0755))
@@ -124,7 +124,7 @@ static void seed_desktop(const char *root)
     {
         if (de->d_name[0] == '.')
             continue;
-        char from[512], to[512], buf[512];
+        char from[512], to[832], buf[512];
         snprintf(from, sizeof(from), "%s/%s", skel, de->d_name);
         snprintf(to, sizeof(to), "%s/%s", desk, de->d_name);
         FILE *in = fopen(from, "rb");
@@ -145,6 +145,10 @@ void desktop_scan(const char *root)
     snprintf(drive, sizeof(drive), "%s", root);
     const char *home = getenv("HOME");
     snprintf(desk, sizeof(desk), "%s%s/Desktop", root, home && home[0] == '/' && home[1] ? home : "/root");
+#ifdef HARP_BUILD_LINUX
+    snprintf(desk, sizeof(desk), "%s/Desktop", home ? home : "/root");
+    mkdir(desk, 0755);
+#endif
     if (access(desk, F_OK))
         seed_desktop(root);
 
@@ -155,7 +159,7 @@ void desktop_scan(const char *root)
     {
         if (de->d_name[0] == '.')
             continue;
-        char path[192];
+        char path[832];
         struct stat st;
         snprintf(path, sizeof(path), "%s/%s", desk, de->d_name);
         sig = hash(sig, de->d_name);
@@ -250,6 +254,10 @@ void desktop_draw(void)
 
 static void launch(const char *bin, const char *arg)
 {
+#ifdef HARP_BUILD_LINUX
+    harp_linux_open(bin, arg);
+    return;
+#endif
     char path[64];
     snprintf(path, sizeof(path), "%s/bin/%s", drive, bin);
     char *argv[3] = {path, (char *)arg, NULL};
@@ -262,6 +270,10 @@ static void open_item(const item_t *it)
 {
     char files[64], target[192];
     char *argv[3] = {NULL, NULL, NULL};
+#ifdef HARP_BUILD_LINUX
+    harp_linux_open("open", it->path);
+    return;
+#endif
     if (it->exec[0])
         argv[0] = (char *)it->exec;
     else
@@ -335,7 +347,7 @@ static void rescan(void)
 
 static void create(int dir)
 {
-    char path[192];
+    char path[832];
     struct stat st;
     for (int n = 1; n < 100; n++)
     {

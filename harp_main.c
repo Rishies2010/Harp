@@ -75,12 +75,12 @@ static uint32_t *bgbuf = NULL;
 static uint32_t *bgblur = NULL;
 static fb_info_t fb;
 static socket_file_t *ev_sock = NULL;
-static char bg_path[128];
-static char bg_cfg_path[80];
-static char drive_root[32];
-static char launcher_cfg_path[64];
-static char font_path[64];
-static char screenshot_dir[80];
+static char bg_path[512];
+static char bg_cfg_path[560];
+static char drive_root[512];
+static char launcher_cfg_path[560];
+static char font_path[560];
+static char screenshot_dir[560];
 
 #define TASK_SNAPSHOT_MAX 128
 
@@ -195,6 +195,10 @@ static int parse_launcher_color(const char *s, uint32_t *out)
 
 static void get_drive_root_from_cwd(void)
 {
+#ifdef HARP_BUILD_LINUX
+    snprintf(drive_root, sizeof(drive_root), "%s", harp_linux_root());
+    return;
+#endif
     char cwd[256];
 
     if (!getcwd(cwd, sizeof(cwd)))
@@ -241,7 +245,7 @@ static int sfx_enabled = 1;
 
 static void load_sound_cfg(void)
 {
-    char path[96];
+    char path[640];
     snprintf(path, sizeof(path), "%s/lib/harp/sound.cfg", drive_root);
     FILE *fp = fopen(path, "r");
     if (!fp)
@@ -269,7 +273,7 @@ static void load_sound_cfg(void)
 
 static void refresh_sfx_enabled(void)
 {
-    char path[96];
+    char path[640];
     snprintf(path, sizeof(path), "%s/lib/harp/sound.cfg", drive_root);
     FILE *fp = fopen(path, "r");
     if (!fp)
@@ -320,8 +324,8 @@ static void load_bg_path(void)
 
 static void save_bg_path(const char *path)
 {
-    char lib_dir[48];
-    char harp_dir[64];
+    char lib_dir[560];
+    char harp_dir[560];
     snprintf(lib_dir, sizeof(lib_dir), "%s/lib", drive_root);
     snprintf(harp_dir, sizeof(harp_dir), "%s/lib/harp", drive_root);
     mkdir(lib_dir, 0755);
@@ -341,8 +345,8 @@ static void build_screenshot_dir(void)
 
 static void ensure_screenshot_dir(void)
 {
-    char lib_dir[48];
-    char harp_dir[64];
+    char lib_dir[560];
+    char harp_dir[560];
     snprintf(lib_dir, sizeof(lib_dir), "%s/lib", drive_root);
     snprintf(harp_dir, sizeof(harp_dir), "%s/lib/harp", drive_root);
     mkdir(lib_dir, 0755);
@@ -354,7 +358,7 @@ static int save_screenshot(void)
 {
     ensure_screenshot_dir();
 
-    char path[112];
+    char path[600];
     struct stat st;
     int slot = 1;
     do
@@ -1084,8 +1088,8 @@ static void ensure_launcher_cfg(void)
         rename(launcher_cfg_path, bak);
     }
     char sys_dir[48];
-    char lib_dir[48];
-    char harp_dir[64];
+    char lib_dir[560];
+    char harp_dir[560];
     snprintf(sys_dir, sizeof(sys_dir), "%s/sys", drive_root);
     snprintf(lib_dir, sizeof(lib_dir), "%s/lib", drive_root);
     snprintf(harp_dir, sizeof(harp_dir), "%s/lib/harp", drive_root);
@@ -1150,7 +1154,7 @@ static void load_app_icons(launcher_app_t *app)
 #ifdef HARP_BUILD_LINUX
     char path[512];
 #else
-    char path[128];
+    char path[640];
 #endif
 #ifdef HARP_BUILD_LINUX
     harp_x_icon(app->icon, path, sizeof(path));
@@ -1184,7 +1188,7 @@ static img_t *theme_view(int slot, const char *name, img_t *fallback)
 
 static void load_system_icons(void)
 {
-    char path[128];
+    char path[640];
     snprintf(path, sizeof(path), "%s/lib/harp/other/power.png", drive_root);
     img_t *power = img_load_png(path, 64, 64);
     snprintf(path, sizeof(path), "%s/lib/harp/other/restart.png", drive_root);
@@ -1490,6 +1494,9 @@ static void logout_session(void)
         wm_close_window(i);
     socket_close(ev_sock);
     socket_delete(WM_SOCK);
+#ifdef HARP_BUILD_LINUX
+    exit(0);
+#endif
     exit(HARP_EXIT_LOGOUT);
 }
 

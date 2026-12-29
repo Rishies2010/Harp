@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <math.h>
 #include <sys/time.h>
+#include <time.h>
 
 #include "harp_draw.h"
 #include "harp_wm.h"
@@ -819,6 +820,9 @@ void draw_dash(void)
         dash_panel(x, y, w, DASH_H);
         struct timeval tv;
         gettimeofday(&tv, NULL);
+#ifdef HARP_BUILD_LINUX
+        tv.tv_sec += localtime(&tv.tv_sec)->tm_gmtoff;
+#endif
         int sec = (int)(tv.tv_sec % 86400);
         char tbuf[16];
         snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60);

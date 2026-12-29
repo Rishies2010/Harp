@@ -12,6 +12,8 @@
 #include <X11/extensions/Xdamage.h>
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/shape.h>
+#include <X11/keysym.h>
+#include <X11/XF86keysym.h>
 #include <security/pam_appl.h>
 #include <linux/input.h>
 #include "harp_platform.h"
@@ -25,7 +27,7 @@ typedef struct
 {
     Window win;
     Damage damage;
-    int dirty, x, y, w, h, bw, bh;
+    int dirty, x, y, w, h, bw, bh, full, max, rx, ry, rw, rh;
 } client_t;
 
 static Display *dpy;
@@ -37,6 +39,312 @@ static XImage *img;
 static GC gc;
 static int sw, sh, xi_op, damage_ev, modal, wm_taken;
 static int kbd[2], mouse[2];
+static uint32_t *shown;
+static int adopted, stale;
+static uint32_t *seen, composed_at;
+static Window check;
+
+#define ATOMS(X) X(WM_STATE) X(WM_CHANGE_STATE) X(WM_PROTOCOLS) X(WM_DELETE_WINDOW) X(WM_TAKE_FOCUS) X(UTF8_STRING) \
+    X(_NET_SUPPORTED) X(_NET_SUPPORTING_WM_CHECK) X(_NET_WM_NAME) X(_NET_WM_PID) X(_NET_CLIENT_LIST) X(_NET_ACTIVE_WINDOW) \
+    X(_NET_CLOSE_WINDOW) X(_NET_WM_STATE) X(_NET_WM_STATE_FULLSCREEN) X(_NET_WM_STATE_MAXIMIZED_VERT) X(_NET_WM_STATE_MAXIMIZED_HORZ)
+#define DECLARE(a) static Atom a_##a;
+#define INTERN(a) a_##a = XInternAtom(dpy, #a, False);
+ATOMS(DECLARE)
+
+static const KeySym combos[] = {XK_Return, XK_q, XK_f, XK_Up, XK_l};
+static const KeySym media[] = {XF86XK_AudioRaiseVolume, XF86XK_AudioLowerVolume, XF86XK_AudioMute,
+                               XF86XK_MonBrightnessUp, XF86XK_MonBrightnessDown};
+
+static int find(Window win)
+{
+    for (int i = 0; i < MAX_WINDOWS; i++)
+        if (windows[i].active && clients[i].win == win)
+            return i;
+    return -1;
+}
+
+static void run(const char *cmd)
+{
+    char *argv[] = {(char *)cmd, NULL};
+    zen_spawn(cmd, argv);
+}
+
+const char *harp_linux_root(void)
+{
+    static char root[512];
+    if (*root)
+        return root;
+    const char *home = getenv("HOME"), *data = getenv("HARP_DATA");
+    snprintf(root, sizeof(root), "%s/.local/share/harp", home ? home : "/tmp");
+    char cmd[1400];
+    snprintf(cmd, sizeof(cmd), "mkdir -p '%s' && cp -rn '%s/.' '%s' 2>/dev/null", root, data ? data : HARP_DATA, root);
+    if (system(cmd))
+        fprintf(stderr, "harp: could not copy data from %s\n", data ? data : HARP_DATA);
+    return root;
+}
+
+#define TERMINAL "${TERMINAL:-$(command -v x-terminal-emulator konsole gnome-terminal xfce4-terminal alacritty kitty xterm | head -n1)}"
+
+void harp_linux_open(const char *what, const char *arg)
+{
+    pid_t pid = fork();
+    if (pid)
+        return;
+    setsid();
+    const char *dot = arg ? strrchr(arg, '.') : NULL;
+    if (!strcmp(what, "console"))
+        execl("/bin/sh", "sh", "-c", "exec " TERMINAL, (char *)NULL);
+    else if (dot && !strcmp(dot, ".desktop"))
+        execlp("gio", "gio", "launch", arg, (char *)NULL);
+    else if (arg)
+        execlp("xdg-open", "xdg-open", arg, (char *)NULL);
+    else
+        execlp(what, what, (char *)NULL);
+    _exit(127);
+}
+
+static int read_line(const char *dir, const char *name, const char *leaf, char *out, size_t n)
+{
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s/%s", dir, name, leaf);
+    FILE *f = fopen(path, "r");
+    int ok = f && fgets(out, (int)n, f);
+    if (f)
+        fclose(f);
+    if (ok)
+        out[strcspn(out, "\n")] = 0;
+    return ok;
+}
+
+int zen_powerinfo(zen_powerinfo_t *p)
+{
+    static zen_powerinfo_t cache;
+    static uint32_t at;
+    uint32_t now = anim_now();
+    if (!at || now - at > 3000)
+    {
+        at = now ? now : 1;
+        memset(&cache, 0, sizeof(cache));
+        const char *power = "/sys/class/power_supply", *net = "/sys/class/net";
+        DIR *d = opendir(power);
+        struct dirent *e;
+        char s[32];
+        while (d && (e = readdir(d)))
+        {
+            if (!read_line(power, e->d_name, "type", s, sizeof(s)) || strcmp(s, "Battery") ||
+                !read_line(power, e->d_name, "capacity", s, sizeof(s)))
+                continue;
+            cache.flags |= ZEN_POWER_BATTERY;
+            cache.percent = atoi(s);
+            if (read_line(power, e->d_name, "status", s, sizeof(s)))
+                cache.flags |= !strcmp(s, "Charging") ? ZEN_POWER_CHARGING | ZEN_POWER_AC : !strcmp(s, "Discharging") ? 0 : ZEN_POWER_AC;
+        }
+        if (d)
+            closedir(d);
+        d = opendir(net);
+        while (d && (e = readdir(d)))
+            if (strcmp(e->d_name, "lo") && read_line(net, e->d_name, "operstate", s, sizeof(s)) && !strcmp(s, "up"))
+                cache.flags |= ZEN_POWER_NET;
+        if (d)
+            closedir(d);
+    }
+    *p = cache;
+    return 0;
+}
+
+int zen_power(int restart)
+{
+    return system(restart ? "systemctl reboot" : "systemctl poweroff") ? -1 : 0;
+}
+
+static void cardinals(Window win, Atom prop, Atom type, const unsigned long *v, int n)
+{
+    XChangeProperty(dpy, win, prop, type, 32, PropModeReplace, (const unsigned char *)v, n);
+}
+
+static void publish_list(void)
+{
+    Window list[MAX_WINDOWS];
+    int n = 0;
+    for (int i = 0; i < MAX_WINDOWS; i++)
+        if (windows[i].active)
+            list[n++] = clients[i].win;
+    cardinals(root, a__NET_CLIENT_LIST, XA_WINDOW, list, n);
+}
+
+static void publish_state(int i)
+{
+    Atom set[3];
+    int n = 0;
+    if (clients[i].full)
+        set[n++] = a__NET_WM_STATE_FULLSCREEN;
+    if (clients[i].max)
+    {
+        set[n++] = a__NET_WM_STATE_MAXIMIZED_VERT;
+        set[n++] = a__NET_WM_STATE_MAXIMIZED_HORZ;
+    }
+    cardinals(clients[i].win, a__NET_WM_STATE, XA_ATOM, set, n);
+}
+
+static void retitle(int i)
+{
+    Atom type;
+    int fmt;
+    unsigned long n, left;
+    unsigned char *data = NULL;
+    char *title = windows[i].title;
+    size_t max = sizeof(windows[i].title);
+    if (!XGetWindowProperty(dpy, clients[i].win, a__NET_WM_NAME, 0, 64, False, a_UTF8_STRING, &type, &fmt, &n, &left, &data) && data && n)
+        snprintf(title, max, "%s", (char *)data);
+    else
+    {
+        char *name = NULL;
+        if (XFetchName(dpy, clients[i].win, &name) && name)
+        {
+            snprintf(title, max, "%s", name);
+            XFree(name);
+        }
+    }
+    if (data)
+        XFree(data);
+    damage_all();
+}
+
+static void activate(int i)
+{
+    windows[i].minimized = 0;
+    z_raise(i);
+    set_focused_window(i);
+    damage_all();
+}
+
+static void fullscreen(int i, int on)
+{
+    client_t *c = &clients[i];
+    c->full = on;
+    if (on)
+        XMoveResizeWindow(dpy, c->win, 0, 0, sw, sh);
+    else
+        XResizeWindow(dpy, c->win, windows[i].w, windows[i].h);
+    c->x = -1;
+    c->dirty = 1;
+    publish_state(i);
+    damage_all();
+}
+
+static void resize(int i, int w, int h)
+{
+    client_t *c = &clients[i];
+    if (w < 1 || h < 1 || w > sw || h > sh)
+        return;
+    free(windows[i].shmbuf);
+    windows[i].shmbuf = calloc((size_t)w * h, 4);
+    windows[i].w = c->bw = w;
+    windows[i].h = c->bh = h;
+    XResizeWindow(dpy, c->win, w, h);
+    c->dirty = 1;
+    damage_all();
+}
+
+static void maximize(int i, int on)
+{
+    client_t *c = &clients[i];
+    window_t *w = &windows[i];
+    if (on == c->max)
+        return;
+    c->max = on;
+    if (on)
+    {
+        c->rx = w->x, c->ry = w->y, c->rw = w->w, c->rh = w->h;
+        w->x = w->y = 0;
+        resize(i, sw, dash_area_top() - TITLEBAR_H);
+    }
+    else
+    {
+        w->x = c->rx, w->y = c->ry;
+        resize(i, c->rw, c->rh);
+    }
+    publish_state(i);
+}
+
+static void shortcuts(void)
+{
+    unsigned locks[] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
+    for (size_t i = 0; i < sizeof(combos) / sizeof(*combos); i++)
+        for (size_t m = 0; m < 4; m++)
+            XGrabKey(dpy, XKeysymToKeycode(dpy, combos[i]), Mod4Mask | locks[m], root, True, GrabModeAsync, GrabModeAsync);
+    for (size_t i = 0; i < sizeof(media) / sizeof(*media); i++)
+        if (XKeysymToKeycode(dpy, media[i]))
+            XGrabKey(dpy, XKeysymToKeycode(dpy, media[i]), AnyModifier, root, True, GrabModeAsync, GrabModeAsync);
+}
+
+static void shortcut(XKeyEvent *k)
+{
+    KeySym s = XLookupKeysym(k, 0);
+    if (s == XF86XK_AudioRaiseVolume)
+        run("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+");
+    else if (s == XF86XK_AudioLowerVolume)
+        run("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-");
+    else if (s == XF86XK_AudioMute)
+        run("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
+    else if (s == XF86XK_MonBrightnessUp)
+        run("brightnessctl set 5%+");
+    else if (s == XF86XK_MonBrightnessDown)
+        run("brightnessctl set 5%-");
+    if (modal)
+        return;
+    int f = focused_win;
+    if (s == XK_Return)
+        harp_linux_open("console", NULL);
+    if (f < 0 || !windows[f].active || windows[f].minimized)
+        return;
+    if (s == XK_q)
+        send_close_req(f);
+    else if (s == XK_f)
+        fullscreen(f, !clients[f].full);
+    else if (s == XK_Up)
+        maximize(f, !clients[f].max);
+}
+
+static void message(XClientMessageEvent *m)
+{
+    int i = find(m->window);
+    if (i < 0)
+        return;
+    if (m->message_type == a__NET_ACTIVE_WINDOW)
+        activate(i);
+    else if (m->message_type == a__NET_CLOSE_WINDOW)
+        send_close_req(i);
+    else if (m->message_type == a_WM_CHANGE_STATE && m->data.l[0] == IconicState)
+    {
+        windows[i].minimized = 1;
+        set_focused_window(z_top());
+        damage_all();
+    }
+    else if (m->message_type == a__NET_WM_STATE)
+        for (int k = 1; k <= 2; k++)
+        {
+            Atom a = (Atom)m->data.l[k];
+            long op = m->data.l[0];
+            if (a == a__NET_WM_STATE_FULLSCREEN)
+                fullscreen(i, op == 2 ? !clients[i].full : op == 1);
+            else if (a == a__NET_WM_STATE_MAXIMIZED_VERT)
+                maximize(i, op == 2 ? !clients[i].max : op == 1);
+        }
+}
+
+static void announce(void)
+{
+    ATOMS(INTERN)
+    check = XCreateSimpleWindow(dpy, root, -1, -1, 1, 1, 0, 0, 0);
+    cardinals(root, a__NET_SUPPORTING_WM_CHECK, XA_WINDOW, &check, 1);
+    cardinals(check, a__NET_SUPPORTING_WM_CHECK, XA_WINDOW, &check, 1);
+    XChangeProperty(dpy, check, a__NET_WM_NAME, a_UTF8_STRING, 8, PropModeReplace, (const unsigned char *)"Harp", 4);
+    Atom ok[] = {a__NET_SUPPORTING_WM_CHECK, a__NET_WM_NAME, a__NET_CLIENT_LIST, a__NET_ACTIVE_WINDOW, a__NET_CLOSE_WINDOW,
+                 a__NET_WM_STATE, a__NET_WM_STATE_FULLSCREEN, a__NET_WM_STATE_MAXIMIZED_VERT, a__NET_WM_STATE_MAXIMIZED_HORZ};
+    cardinals(root, a__NET_SUPPORTED, XA_ATOM, ok, sizeof(ok) / sizeof(*ok));
+}
+
 
 static int on_error(Display *d, XErrorEvent *e)
 {
@@ -54,6 +362,15 @@ static void emit(int fd, int type, int code, int value)
     ev.value = value;
     if (write(fd, &ev, sizeof(ev)) != sizeof(ev))
         perror("harp: input");
+}
+
+static void key(int code, int value)
+{
+    static unsigned char held[256];
+    if (code < 0 || code > 255 || held[code] == value)
+        return;
+    held[code] = value;
+    emit(kbd[1], EV_KEY, code, value);
 }
 
 int harp_x_modal(void)
@@ -99,6 +416,8 @@ int zen_fbinfo(fb_info_t *fb)
         fprintf(stderr, "harp: another window manager is running\n");
         return -1;
     }
+    announce();
+    shortcuts();
     int major = 2, minor = 2;
     XIQueryVersion(dpy, &major, &minor);
     unsigned char mask[XIMaskLen(XI_LASTEVENT)] = {0};
@@ -116,6 +435,8 @@ int zen_fbinfo(fb_info_t *fb)
     XFixesHideCursor(dpy, root);
     pixels = calloc((size_t)sw * sh, 4);
     output = calloc((size_t)sw * sh, 4);
+    shown = calloc((size_t)sw * sh, 4);
+    seen = calloc((size_t)sw * sh, 4);
     img = XCreateImage(dpy, DefaultVisual(dpy, DefaultScreen(dpy)), 24, ZPixmap, 0, (char *)output, sw, sh, 32, 0);
     gc = XCreateGC(dpy, overlay, 0, NULL);
     *fb = (fb_info_t){(uint64_t)(uintptr_t)pixels, sw, sh, 32, sw * 4};
@@ -129,28 +450,6 @@ int harp_linux_input(int *kbd_fd, int *mouse_fd)
     *kbd_fd = kbd[0];
     *mouse_fd = mouse[0];
     return 0;
-}
-
-static int find(Window win)
-{
-    for (int i = 0; i < MAX_WINDOWS; i++)
-        if (windows[i].active && clients[i].win == win)
-            return i;
-    return -1;
-}
-
-static void resize(int i, int w, int h)
-{
-    client_t *c = &clients[i];
-    if (w < 1 || h < 1 || w > sw || h > sh)
-        return;
-    free(windows[i].shmbuf);
-    windows[i].shmbuf = calloc((size_t)w * h, 4);
-    windows[i].w = c->bw = w;
-    windows[i].h = c->bh = h;
-    XResizeWindow(dpy, c->win, w, h);
-    c->dirty = 1;
-    damage_all();
 }
 
 static void manage(Window win)
@@ -172,12 +471,6 @@ static void manage(Window win)
     w->y = a.y > 0 ? a.y : 60 + 30 * (i % 8);
     socks[i].slot = i;
     w->evsock = &socks[i];
-    char *name = NULL;
-    if (XFetchName(dpy, win, &name) && name)
-    {
-        strncpy(w->title, name, sizeof(w->title) - 1);
-        XFree(name);
-    }
     Atom type;
     int fmt;
     unsigned long n, left;
@@ -190,12 +483,24 @@ static void manage(Window win)
     }
     XSetWindowBorderWidth(dpy, win, 0);
     XMapWindow(dpy, win);
+    XSelectInput(dpy, win, PropertyChangeMask);
+    retitle(i);
+    unsigned long normal[2] = {NormalState, None};
+    cardinals(win, a_WM_STATE, a_WM_STATE, normal, 2);
+    Window parent;
+    int p;
+    if (XGetTransientForHint(dpy, win, &parent) && (p = find(parent)) >= 0)
+    {
+        w->x = windows[p].x + (windows[p].w - a.width) / 2;
+        w->y = windows[p].y + (windows[p].h - a.height) / 2;
+    }
     clients[i].damage = XDamageCreate(dpy, win, XDamageReportNonEmpty);
     resize(i, a.width < sw ? a.width : sw, a.height < sh - 100 ? a.height : sh - 100);
     clamp_window(w);
     z_raise(i);
     set_focused_window(i);
     anim_window_start(i, ANIM_OPEN);
+    publish_list();
 }
 
 static void unmanage(Window win)
@@ -207,6 +512,7 @@ static void unmanage(Window win)
     wm_close_window(i);
     free(buf);
     clients[i].win = None;
+    publish_list();
     damage_all();
 }
 
@@ -244,11 +550,13 @@ static void events(void)
     {
         XEvent e;
         XNextEvent(dpy, &e);
+        if (e.type != GenericEvent && (e.type != ConfigureNotify || e.xconfigure.override_redirect))
+            stale = 1;
         if (e.type == GenericEvent && e.xcookie.extension == xi_op && XGetEventData(dpy, &e.xcookie))
         {
             int t = e.xcookie.evtype, d = ((XIRawEvent *)e.xcookie.data)->detail;
             if (t == XI_RawKeyPress || t == XI_RawKeyRelease)
-                emit(kbd[1], EV_KEY, d - 8, t == XI_RawKeyPress);
+                key(d - 8, t == XI_RawKeyPress);
             else if (t == XI_RawMotion)
                 moved = 1;
             else if (d >= 1 && d <= 3)
@@ -256,6 +564,20 @@ static void events(void)
             else if (t == XI_RawButtonPress && (d == 4 || d == 5))
                 emit(mouse[1], EV_REL, REL_WHEEL, d == 4 ? 1 : -1);
             XFreeEventData(dpy, &e.xcookie);
+        }
+        else if (e.type == KeyPress || e.type == KeyRelease)
+        {
+            key((int)e.xkey.keycode - 8, e.type == KeyPress);
+            if (e.type == KeyPress)
+                shortcut(&e.xkey);
+        }
+        else if (e.type == ClientMessage)
+            message(&e.xclient);
+        else if (e.type == PropertyNotify && (e.xproperty.atom == a__NET_WM_NAME || e.xproperty.atom == XA_WM_NAME))
+        {
+            int i = find(e.xproperty.window);
+            if (i >= 0)
+                retitle(i);
         }
         else if (e.type == MapRequest)
             manage(e.xmaprequest.window);
@@ -312,12 +634,19 @@ static void sync_clients(XserverRegion input)
         client_t *c = &clients[i];
         if (!w->active)
             continue;
+        if (c->full && i == focused_win && !menu_is_open() && !w->minimized)
+        {
+            XRaiseWindow(dpy, c->win);
+            continue;
+        }
+        if (c->full && c->x == 0 && c->y == 0)
+            c->x = -1;
         int shown = window_visible(w);
         int x = shown ? w->x + w->ax : sw, y = shown ? w->y + w->ay + TITLEBAR_H : sh;
         if (x != c->x || y != c->y)
             XMoveWindow(dpy, c->win, c->x = x, c->y = y);
         XRaiseWindow(dpy, c->win);
-        if (w->w != c->bw || w->h != c->bh)
+        if (!c->full && (w->w != c->bw || w->h != c->bh))
             resize(i, w->w, w->h);
         if (shown)
         {
@@ -370,9 +699,65 @@ static void popups(XserverRegion input)
         XFree(kids);
 }
 
+static void cover(XserverRegion input)
+{
+    int f = focused_win;
+    if (f < 0 || !windows[f].active || !clients[f].full || windows[f].minimized || menu_is_open())
+        return;
+    XImage *g = XGetImage(dpy, clients[f].win, 0, 0, sw, sh, AllPlanes, ZPixmap);
+    if (!g)
+        return;
+    for (int y = 0; y < sh; y++)
+        memcpy(output + (size_t)y * sw, g->data + y * g->bytes_per_line, (size_t)sw * 4);
+    XDestroyImage(g);
+    area(input, 0, 0, sw, sh, 1);
+}
+
+static void present(void)
+{
+    size_t row = (size_t)sw * 4;
+    int top = 0, bottom = sh - 1;
+    while (top < sh && !memcmp(output + (size_t)top * sw, shown + (size_t)top * sw, row))
+        top++;
+    if (top == sh)
+        return;
+    while (!memcmp(output + (size_t)bottom * sw, shown + (size_t)bottom * sw, row))
+        bottom--;
+    memcpy(shown + (size_t)top * sw, output + (size_t)top * sw, row * (size_t)(bottom - top + 1));
+    XPutImage(dpy, overlay, gc, img, 0, top, 0, top, sw, bottom - top + 1);
+}
+
+static void adopt(void)
+{
+    Window r, p, *kids = NULL;
+    unsigned int n = 0;
+    adopted = 1;
+    if (!XQueryTree(dpy, root, &r, &p, &kids, &n))
+        return;
+    for (unsigned int k = 0; k < n; k++)
+    {
+        XWindowAttributes a;
+        if (XGetWindowAttributes(dpy, kids[k], &a) && !a.override_redirect && a.map_state == IsViewable)
+            manage(kids[k]);
+    }
+    if (kids)
+        XFree(kids);
+}
+
 void harp_linux_pump(void)
 {
+    if (!adopted)
+        adopt();
     events();
+    uint32_t now = anim_now();
+    if (!stale && now - composed_at < 500 && !memcmp(seen, pixels, (size_t)sw * sh * 4))
+    {
+        XFlush(dpy);
+        return;
+    }
+    stale = 0;
+    composed_at = now;
+    memcpy(seen, pixels, (size_t)sw * sh * 4);
     XRectangle all = {0, 0, sw, sh};
     XserverRegion input = XFixesCreateRegion(dpy, &all, 1);
     if (!modal)
@@ -389,14 +774,36 @@ void harp_linux_pump(void)
     }
     memcpy(output, pixels, (size_t)sw * sh * 4);
     if (!modal)
+    {
+        cover(input);
         popups(input);
+    }
     XFixesSetWindowShapeRegion(dpy, overlay, ShapeInput, 0, 0, input);
     XFixesDestroyRegion(dpy, input);
     int f = focused_win;
     Window want = !modal && !menu_is_open() && f >= 0 && windows[f].active && window_visible(&windows[f]) ? clients[f].win : sink;
     if (want != focus_now)
+    {
         XSetInputFocus(dpy, focus_now = want, RevertToPointerRoot, CurrentTime);
-    XPutImage(dpy, overlay, gc, img, 0, 0, 0, 0, sw, sh);
+        Window active = want == sink ? None : want;
+        cardinals(root, a__NET_ACTIVE_WINDOW, XA_WINDOW, &active, 1);
+        if (active)
+        {
+            XEvent e = {.xclient = {.type = ClientMessage, .window = active, .format = 32}};
+            e.xclient.message_type = a_WM_PROTOCOLS;
+            e.xclient.data.l[0] = a_WM_TAKE_FOCUS;
+            Atom *list = NULL;
+            int count = 0;
+            if (XGetWMProtocols(dpy, active, &list, &count))
+            {
+                while (count--)
+                    if (list[count] == a_WM_TAKE_FOCUS)
+                        XSendEvent(dpy, active, False, NoEventMask, &e);
+                XFree(list);
+            }
+        }
+    }
+    present();
     XFlush(dpy);
 }
 

@@ -34,6 +34,8 @@ int zen_fbinfo(fb_info_t *fb);
 int harp_x_modal(void);
 void harp_x_unmodal(int *unused);
 int harp_linux_auth(const char *user);
+const char *harp_linux_root(void);
+void harp_linux_open(const char *what, const char *arg);
 FILE *harp_x_apps(void);
 void harp_x_icon(const char *name, char *path, size_t n);
 int harp_linux_input(int *kbd_fd, int *mouse_fd);
@@ -44,12 +46,12 @@ static inline int zen_ioctl(int fd, unsigned long req, void *arg) { return ioctl
 static inline int zen_fbclaim(void) { return 0; }
 static inline int zen_kill(int pid, int sig) { return kill(pid, sig); }
 static inline int zen_list_tasks(task_info_t *t, uint32_t max) { (void)t; (void)max; return 0; }
-static inline int zen_powerinfo(zen_powerinfo_t *p) { memset(p, 0, sizeof(*p)); return 0; }
-static inline int zen_power(int op) { (void)op; return -1; }
+int zen_powerinfo(zen_powerinfo_t *p);
+int zen_power(int restart);
 static inline int zen_set_focus(uint64_t pid) { (void)pid; return 0; }
 static inline void zen_sleep_ms(uint64_t ms) { usleep(ms * 1000); }
-static inline void zen_reboot(void) { exit(0); }
-static inline void zen_shutdown(void) { exit(0); }
+static inline void zen_reboot(void) { zen_power(1); exit(0); }
+static inline void zen_shutdown(void) { zen_power(0); exit(0); }
 static inline int zen_shm_open(const char *n, shm_info_t *i) { (void)n; (void)i; return -1; }
 static inline int zen_shm_close(const char *n) { (void)n; return 0; }
 static inline int socket_create(const char *n) { (void)n; return 0; }

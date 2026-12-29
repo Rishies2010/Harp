@@ -27,9 +27,18 @@ Harp builds as part of ZenOS, which fetches this repo into `userland/temp/harp`:
 
 It expects the ZenOS tree around it (`userlib.h`, the sysroot, `vhd_man`), so a standalone clone won't build that way.
 
-For hacking without booting the OS, there's a Linux build:
+## Linux (X11)
+
+Needs the dev packages for X11, Xi, Xcomposite, Xdamage, Xfixes, Xext, FreeType and PAM.
 
     make -f linux.mk
+    sudo make -f linux.mk install
+
+Then log out and pick **Harp** in your login manager. From a bare TTY, `startx /usr/local/bin/harp-session` works too.
+
+`make -f linux.mk run` opens it in a Xephyr window (install once first, for the assets).
+
+Extra keys on Linux: `Super+Enter` terminal, `Super+Q` close, `Super+F` fullscreen, `Super+Up` maximize. Volume and brightness keys use `wpctl` and `brightnessctl`. Put startup programs in `~/.config/harp/autostart`.
 
 ## Writing apps
 
