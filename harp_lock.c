@@ -14,7 +14,7 @@
 #include "harp_lock.h"
 #include "harp_wm.h"
 #include "libfont.h"
-#include "../../userlib.h"
+#include "harp_platform.h"
 
 #define LOCK_USERS 8
 #define PASS_MAX 128
@@ -104,7 +104,11 @@ static void submit(void)
         dup2(fd[0], 0);
         close(fd[0]);
         close(fd[1]);
+#ifdef HARP_BUILD_LINUX
+        _exit(harp_linux_auth(accounts[sel].name));
+#else
         execl("/bin/checkpass", "checkpass", accounts[sel].name, (char *)NULL);
+#endif
         _exit(127);
     }
     close(fd[0]);
@@ -410,6 +414,9 @@ static void soft_blur(uint32_t *img, int w, int h, int radius)
 
 int lock_run(uint32_t *fb, uint32_t pitch, uint32_t *back, int greeter, char *user, size_t n)
 {
+#ifdef HARP_BUILD_LINUX
+    __attribute__((cleanup(harp_x_unmodal))) int modal = harp_x_modal();
+#endif
     load_accounts(greeter);
     if (!count)
         return 0;

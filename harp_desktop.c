@@ -9,7 +9,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "../../userlib.h"
+#include "harp_platform.h"
 #include "harp_wm.h"
 #include "harp_draw.h"
 #include "harp_desktop.h"

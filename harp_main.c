@@ -43,7 +43,7 @@
 #include <sys/wait.h>
 #include <linux/input.h>
 
-#include "../../userlib.h"
+#include "harp_platform.h"
 #include "harp_lock.h"
 #include <dirent.h>
 #include <signal.h>
@@ -284,6 +284,10 @@ static void refresh_sfx_enabled(void)
 
 static void play_sfx(const char *name)
 {
+#ifdef HARP_BUILD_LINUX
+    (void)name;
+    return;
+#endif
     refresh_sfx_enabled();
     if (!sfx_enabled)
         return;
@@ -1143,8 +1147,16 @@ static void load_app_icons(launcher_app_t *app)
     for (const char *p = app->icon; *p && j < sizeof(file) - 1; p++)
         file[j++] = (*p == ' ') ? '_' : *p;
     file[j] = 0;
+#ifdef HARP_BUILD_LINUX
+    char path[512];
+#else
     char path[128];
+#endif
+#ifdef HARP_BUILD_LINUX
+    harp_x_icon(app->icon, path, sizeof(path));
+#else
     snprintf(path, sizeof(path), "%s/lib/harp/icons/%s.png", drive_root, file);
+#endif
     app->icon_dock = img_load_png(path, 48, 48);
     app->icon_menu = img_load_png(path, 72, 72);
     if (!app->icon_dock || !app->icon_menu)
@@ -1193,10 +1205,18 @@ static void load_launcher_cfg(void)
     launcher_app_count = 0;
     dock_count = 0;
     memset(launcher_apps, 0, sizeof(launcher_apps));
+#ifdef HARP_BUILD_LINUX
+    FILE *fp = harp_x_apps();
+#else
     FILE *fp = fopen(launcher_cfg_path, "r");
+#endif
     if (!fp)
         return;
+#ifdef HARP_BUILD_LINUX
+    char line[1024];
+#else
     char line[320];
+#endif
     while (launcher_app_count < MAX_LAUNCH_APPS && fgets(line, sizeof(line), fp))
     {
         char *p = trim_ws(line);
@@ -1334,6 +1354,9 @@ static void reload_wallpaper(void)
 
 static void reap_dead_windows(void)
 {
+#ifdef HARP_BUILD_LINUX
+    return;
+#endif
     int changed = 0;
     for (int i = 0; i < MAX_WINDOWS; i++)
     {
@@ -1585,8 +1608,13 @@ int main(int argc, char *argv[])
     if (greet_fd < 0)
         load_system_icons();
 
+#ifdef HARP_BUILD_LINUX
+    int kbd_fd = -1, mouse_fd = -1;
+    harp_linux_input(&kbd_fd, &mouse_fd);
+#else
     int kbd_fd = open("/dev/input/event0", O_RDONLY);
     int mouse_fd = open("/dev/input/event1", O_RDONLY);
+#endif
     if (kbd_fd < 0 || mouse_fd < 0)
     {
         socket_close(ev_sock);
@@ -1600,7 +1628,12 @@ int main(int argc, char *argv[])
     if (!unlocked)
     {
         char who[64];
+#ifdef HARP_BUILD_LINUX
+        int ok = 1;
+        who[0] = 0;
+#else
         int ok = lock_run((uint32_t *)(uintptr_t)fb.addr, fb.pitch, backbuf, greet_fd >= 0, who, sizeof(who));
+#endif
         if (greet_fd >= 0)
         {
             if (ok)

@@ -33,21 +33,33 @@
 #pragma once
 #include <stdint.h>
 #include "harp_proto.h"
-#include "../../userlib.h"
+#include "harp_platform.h"
 
 #define MAX_WINDOWS 32
+#ifdef HARP_BUILD_LINUX
+#define MAX_LAUNCH_APPS 200
+#else
 #define MAX_LAUNCH_APPS 48
+#endif
 #define TITLEBAR_H  28
 #define WIN_R        12
 
 typedef struct {
     int active;
+#ifdef HARP_BUILD_LINUX
+    char path[512];
+#else
     char path[128];
+#endif
     uint32_t color;
     char label[4];
     char args[96];
     char name[32];
+#ifdef HARP_BUILD_LINUX
+    char icon[96];
+#else
     char icon[32];
+#endif
     char symbol[24];
     int dock;
     void *icon_dock;

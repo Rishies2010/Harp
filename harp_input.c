@@ -38,7 +38,7 @@
 #include <unistd.h>
 #include <linux/input.h>
 #include <poll.h>
-#include "../../userlib.h"
+#include "harp_platform.h"
 
 #ifndef KEY_LEFTMETA
 #define KEY_LEFTMETA 125
@@ -76,6 +76,10 @@ void input_init(int kbd_fd, int mouse_fd, uint32_t start_x, uint32_t start_y)
 
 void input_wait(int timeout_ms)
 {
+#ifdef HARP_BUILD_LINUX
+    if (timeout_ms < 0 || timeout_ms > 16)
+        timeout_ms = 16;
+#endif
     struct pollfd fds[2];
     int n = 0;
     if (s_kbd_fd >= 0)
@@ -227,6 +231,9 @@ void input_set_key_sink(void (*sink)(int key))
 
 int input_pump_keyboard(void)
 {
+#ifdef HARP_BUILD_LINUX
+    harp_linux_pump();
+#endif
     if (s_kbd_fd < 0) return 0;
     int avail = 0;
     if (zen_ioctl(s_kbd_fd, ZEN_FIONREAD, &avail) < 0) return 0;

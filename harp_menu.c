@@ -38,7 +38,7 @@
 #include "harp_draw.h"
 #include "harp_anim.h"
 #include "harp_wm.h"
-#include "../../userlib.h"
+#include "harp_platform.h"
 
 #define MN_PAD     18
 #define MN_COLS     3
