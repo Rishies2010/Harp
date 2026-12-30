@@ -69,6 +69,7 @@ typedef struct {
 typedef struct {
     int      active;
     int      minimized;
+    int      ws, away, ontop;
     int      dirty_valid;
     int      anim_kind;
     uint32_t anim_t0;
@@ -141,6 +142,10 @@ int  dash_btn_at(int x, int y);
 int  min_btn_at(int idx, int x, int y);
 int  app_for_title(const char *title);
 int  window_visible(const window_t *w);
+#define WORKSPACES 4
+extern int current_ws;
+void ws_switch(int ws);
+void ws_send(int idx, int ws);
 extern int dock_idx[MAX_LAUNCH_APPS];
 extern int dock_count;
 #define DASH_GAP     8

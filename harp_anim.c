@@ -112,6 +112,8 @@ void anim_window_start(int idx, int kind)
     window_t *w = &windows[idx];
     damage_window(w);
     w->anim_kind = kind;
+    if (kind == ANIM_OPEN)
+        w->ws = current_ws, w->away = w->ontop = 0;
     w->anim_t0 = anim_now();
     window_offsets(w, w->anim_t0);
     damage_window(w);

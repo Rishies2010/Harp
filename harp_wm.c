@@ -31,6 +31,7 @@
  */
 
 #include "harp_shell.h"
+#include "harp_draw.h"
 #include "harp_wm.h"
 #include <string.h>
 #include <stdlib.h>
@@ -83,6 +84,15 @@ void z_raise(int i)
     z_remove(i);
     if (zcount < MAX_WINDOWS)
         zstack[zcount++] = i;
+    for (int n = 0, k = 0; n < zcount; n++)
+        if (windows[zstack[k]].ontop && zstack[k] != i)
+        {
+            int top = zstack[k];
+            memmove(zstack + k, zstack + k + 1, sizeof(int) * (size_t)(zcount - k - 1));
+            zstack[zcount - 1] = top;
+        }
+        else
+            k++;
 }
 
 int z_top(void)
@@ -313,6 +323,42 @@ void wm_close_window(int idx)
 
 
 
+
+int current_ws;
+
+static void ws_park(int i, int away)
+{
+    windows[i].minimized = windows[i].away = away;
+}
+
+void ws_switch(int ws)
+{
+    if (ws == current_ws || ws < 0 || ws >= WORKSPACES)
+        return;
+    for (int i = 0; i < MAX_WINDOWS; i++)
+    {
+        window_t *w = &windows[i];
+        if (!w->active)
+            continue;
+        if (w->ws == current_ws && !w->minimized)
+            ws_park(i, 1);
+        else if (w->ws == ws && w->away)
+            ws_park(i, 0);
+    }
+    current_ws = ws;
+    set_focused_window(z_top());
+    damage_all();
+}
+
+void ws_send(int idx, int ws)
+{
+    if (ws == current_ws || ws < 0 || ws >= WORKSPACES)
+        return;
+    windows[idx].ws = ws;
+    ws_park(idx, 1);
+    set_focused_window(z_top());
+    damage_all();
+}
 
 int window_visible(const window_t *w)
 {

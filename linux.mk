@@ -3,7 +3,7 @@ PREFIX ?= /usr/local
 DATA = $(PREFIX)/share/harp
 FONT = $(ZEN)/userland/files/02-libfont
 ZICON = $(ZEN)/userland/files/05-zicon
-PKGS = freetype2 x11 xi xcomposite xdamage xfixes xext
+PKGS = freetype2 x11 xi xcomposite xdamage xfixes xext dbus-1
 
 SRCS = $(wildcard harp_*.c) $(FONT)/libfont.c $(ZICON)/zicon.c
 

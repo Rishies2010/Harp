@@ -33,7 +33,67 @@ typedef struct
 
 static note_t notes[NOTES];
 static tray_t trays[TRAYS];
-static int count, tray_count, panel, unread;
+static int count, tray_count, panel, unread, quiet, shown_ws;
+static int sw_list[MAX_WINDOWS], sw_count, sw_sel;
+
+static void card(int x, int y, int w, int h)
+{
+    bb_shadow(x, y, w, h, 14, 20, 8, 120);
+    bb_rrect_backdrop(x, y, w, h, 14);
+    bb_rrect_a(x, y, w, h, 14, 0xC81C1E24u, ROUND_ALL);
+    bb_rrect_ring(x, y, w, h, 14, 0x2EFFFFFFu);
+}
+
+static void switcher_area(void)
+{
+    damage_rect(0, (int)SCR_H / 2 - 90, (int)SCR_W, 180);
+}
+
+void switcher_step(void)
+{
+    if (!sw_count)
+    {
+        for (int i = zcount - 1; i >= 0; i--)
+            if (windows[zstack[i]].active && !windows[zstack[i]].minimized)
+                sw_list[sw_count++] = zstack[i];
+        sw_sel = 0;
+    }
+    if (sw_count)
+        sw_sel = (sw_sel + 1) % sw_count;
+    switcher_area();
+}
+
+int switcher_update(int held)
+{
+    if (!sw_count || held)
+        return -1;
+    int idx = sw_list[sw_sel];
+    sw_count = 0;
+    switcher_area();
+    return windows[idx].active ? idx : -1;
+}
+
+static void switcher_draw(void)
+{
+    if (!sw_count)
+        return;
+    int cell = ((int)SCR_W - 64) / sw_count;
+    cell = cell > 140 ? 140 : cell;
+    int w = cell * sw_count + 24, x = ((int)SCR_W - w) / 2, y = (int)SCR_H / 2 - 70;
+    card(x, y, w, 132);
+    for (int i = 0; i < sw_count; i++)
+    {
+        window_t *win = &windows[sw_list[i]];
+        int cx = x + 12 + i * cell;
+        char line[64], letter[2] = {win->title[0] ? win->title[0] : '?', 0};
+        if (i == sw_sel)
+            bb_rrect_a(cx, y + 12, cell, 108, 10, 0x30FFFFFFu, ROUND_ALL);
+        bb_rrect_a(cx + cell / 2 - 28, y + 24, 56, 56, 12, 0xFF3A3F4Au, ROUND_ALL);
+        bb_text_at(cx + cell / 2 - text_w_sz(letter, 26) / 2, text_baseline(y + 24, 56, 26), 26, 0xF2F4F6, letter);
+        fit_text(line, sizeof(line), win->title, cell - 12, 12);
+        bb_text_at(cx + cell / 2 - text_w_sz(line, 12) / 2, text_baseline(y + 90, 20, 12), 12, 0xF2F4F6, line);
+    }
+}
 
 static int tray_x(void)
 {
@@ -44,7 +104,7 @@ static int tray_x(void)
 
 int shell_tray_width(void)
 {
-    return 16 + (tray_count + 1) * CELL;
+    return 16 + (tray_count + 2) * CELL;
 }
 
 static void toast_area(void)
@@ -82,7 +142,7 @@ void shell_notify(uint32_t pid, const char *title, const char *body)
     memset(notes, 0, sizeof(note_t));
     notes[0].pid = pid;
     notes[0].born = anim_now();
-    notes[0].live = 1;
+    notes[0].live = !quiet;
     snprintf(notes[0].title, sizeof(notes[0].title), "%.63s", title);
     snprintf(notes[0].body, sizeof(notes[0].body), "%.63s", body);
     if (count < NOTES)
@@ -170,6 +230,8 @@ int shell_click(int px, int py, uint32_t *pid)
         int cell = (px - tx - 8) / CELL;
         if (cell >= 0 && cell < tray_count)
             *pid = trays[cell].pid;
+        else if (cell == tray_count)
+            ws_switch((current_ws + 1) % WORKSPACES);
         else
         {
             panel = !panel;
@@ -193,11 +255,18 @@ int shell_click(int px, int py, uint32_t *pid)
         count = 0;
         toast_area();
     }
+    else if (py < y + 44 && px > x + w - 140)
+        quiet = !quiet;
     return 1;
 }
 
 void shell_step(uint32_t now)
 {
+    if (shown_ws != current_ws)
+    {
+        shown_ws = current_ws;
+        tray_area();
+    }
     for (int i = 0; i < count; i++)
     {
         uint32_t age = now - notes[i].born;
@@ -208,14 +277,6 @@ void shell_step(uint32_t now)
         if (age < 300 || !notes[i].live)
             toast_area();
     }
-}
-
-static void card(int x, int y, int w, int h)
-{
-    bb_shadow(x, y, w, h, 14, 20, 8, 120);
-    bb_rrect_backdrop(x, y, w, h, 14);
-    bb_rrect_a(x, y, w, h, 14, 0xC81C1E24u, ROUND_ALL);
-    bb_rrect_ring(x, y, w, h, 14, 0x2EFFFFFFu);
 }
 
 static void note_text(const note_t *n, int x, int y, int w)
@@ -235,7 +296,11 @@ void shell_draw(void)
     int cx = x + 8, cy = y + (DASH_H - 18) / 2;
     for (int i = 0; i < tray_count; i++, cx += CELL)
         draw_zicon(trays[i].icon, cx + 6, cy, 18, trays[i].rgb, 255);
-    draw_zicon("bell", cx + 6, cy, 18, 0xFFFFFF, 255);
+    char space[2] = {(char)('1' + current_ws), 0};
+    bb_rrect_a(cx + 5, cy - 1, 20, 20, 6, 0x28FFFFFFu, ROUND_ALL);
+    bb_text_at(cx + 15 - text_w_sz(space, 13) / 2, text_baseline(cy - 1, 20, 13), 13, 0xF2F4F6, space);
+    cx += CELL;
+    draw_zicon("bell", cx + 6, cy, 18, quiet ? 0x6E747C : 0xFFFFFF, 255);
     if (unread)
         bb_circle_a((float)(cx + 23), (float)(cy + 2), 4.0f, 0xFFFF453Au);
     for (int i = 0, n = 0; i < count && n < TOASTS; i++)
@@ -249,6 +314,7 @@ void shell_draw(void)
         note_text(&notes[i], tx + 16, ty + 13, TOAST_W - 32);
         draw_set_alpha(255);
     }
+    switcher_draw();
     if (!panel)
         return;
     int px, py, pw, ph;
@@ -256,6 +322,7 @@ void shell_draw(void)
     card(px, py, pw, ph);
     bb_text_at(px + 16, text_baseline(py + 10, 24, 15), 15, 0xF2F4F6, "Notifications");
     bb_text_at(px + pw - 76, text_baseline(py + 10, 24, 12), 12, 0x0A84FF, "Clear All");
+    bb_text_at(px + pw - 130, text_baseline(py + 10, 24, 12), 12, quiet ? 0xFF9F0A : 0x6E747C, quiet ? "DND on" : "DND off");
     if (!count)
         bb_text_at(px + 16, text_baseline(py + 44, ROW, 13), 13, 0x9AA0A8, "Nothing new");
     for (int i = 0; i < count && i < SHOWN; i++)

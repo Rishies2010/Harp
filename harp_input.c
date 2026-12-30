@@ -233,8 +233,9 @@ static int handle_super(uint16_t code, int32_t value)
             return 1;
         }
         if (!s_sink && (code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN ||
-                        code == KEY_D || code == KEY_Q || code == KEY_ENTER)) {
-            s_snap = code;
+                        code == KEY_D || code == KEY_Q || code == KEY_ENTER || code == KEY_T ||
+                        (code >= KEY_1 && code <= KEY_4))) {
+            s_snap = code | ((s_mods & HARP_MOD_SHIFT) ? 0x1000 : 0);
             return 1;
         }
     }

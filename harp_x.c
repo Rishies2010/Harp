@@ -13,6 +13,7 @@
 #include <X11/extensions/Xfixes.h>
 #include <X11/extensions/shape.h>
 #include <X11/keysym.h>
+#include <dbus/dbus.h>
 #include <X11/XF86keysym.h>
 #include <security/pam_appl.h>
 #include <linux/input.h>
@@ -52,7 +53,7 @@ static Window check;
 #define INTERN(a) a_##a = XInternAtom(dpy, #a, False);
 ATOMS(DECLARE)
 
-static const KeySym combos[] = {XK_Return, XK_q, XK_f, XK_Up, XK_l, XK_Left, XK_Right, XK_Down, XK_d};
+static const KeySym combos[] = {XK_Return, XK_q, XK_f, XK_Up, XK_l, XK_Left, XK_Right, XK_Down, XK_d, XK_t, XK_1, XK_2, XK_3, XK_4};
 static const KeySym media[] = {XF86XK_AudioRaiseVolume, XF86XK_AudioLowerVolume, XF86XK_AudioMute};
 
 static int find(Window win)
@@ -212,6 +213,7 @@ static void retitle(int i)
 
 static void activate(int i)
 {
+    ws_switch(windows[i].ws);
     windows[i].minimized = 0;
     z_raise(i);
     set_focused_window(i);
@@ -269,9 +271,9 @@ static void maximize(int i, int on)
 
 static void shortcuts(void)
 {
-    unsigned locks[] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask};
+    unsigned locks[] = {0, LockMask, Mod2Mask, LockMask | Mod2Mask, ShiftMask, ShiftMask | Mod2Mask};
     for (size_t i = 0; i < sizeof(combos) / sizeof(*combos); i++)
-        for (size_t m = 0; m < 4; m++)
+        for (size_t m = 0; m < 6; m++)
             XGrabKey(dpy, XKeysymToKeycode(dpy, combos[i]), Mod4Mask | locks[m], root, True, GrabModeAsync, GrabModeAsync);
     for (size_t i = 0; i < sizeof(media) / sizeof(*media); i++)
         if (XKeysymToKeycode(dpy, media[i]))
@@ -697,6 +699,68 @@ static void popups(XserverRegion input)
         XFree(kids);
 }
 
+static DBusConnection *bus;
+
+static const char *info[] = {"Harp", "Harp", "1.0", "1.2"};
+
+static void notifications(void)
+{
+    static int tried;
+    static uint32_t serial;
+    if (!tried)
+    {
+        tried = 1;
+        bus = dbus_bus_get(DBUS_BUS_SESSION, NULL);
+        if (bus)
+        {
+            dbus_connection_set_exit_on_disconnect(bus, 0);
+            dbus_bus_request_name(bus, "org.freedesktop.Notifications", DBUS_NAME_FLAG_REPLACE_EXISTING, NULL);
+        }
+    }
+    if (!bus)
+        return;
+    dbus_connection_read_write(bus, 0);
+    DBusMessage *m;
+    while ((m = dbus_connection_pop_message(bus)))
+    {
+        if (dbus_message_get_type(m) != DBUS_MESSAGE_TYPE_METHOD_CALL)
+        {
+            dbus_message_unref(m);
+            continue;
+        }
+        DBusMessage *reply = dbus_message_new_method_return(m);
+        if (dbus_message_is_method_call(m, "org.freedesktop.Notifications", "Notify"))
+        {
+            DBusMessageIter it;
+            const char *text[2] = {"", ""};
+            dbus_message_iter_init(m, &it);
+            for (int k = 0; k < 5; k++, dbus_message_iter_next(&it))
+                if (k >= 3 && dbus_message_iter_get_arg_type(&it) == DBUS_TYPE_STRING)
+                    dbus_message_iter_get_basic(&it, &text[k - 3]);
+            shell_notify(0, text[0], text[1]);
+            serial++;
+            dbus_message_append_args(reply, DBUS_TYPE_UINT32, &serial, DBUS_TYPE_INVALID);
+        }
+        else if (dbus_message_is_method_call(m, "org.freedesktop.Notifications", "GetServerInformation"))
+            for (int k = 0; k < 4; k++)
+                dbus_message_append_args(reply, DBUS_TYPE_STRING, &info[k], DBUS_TYPE_INVALID);
+        else if (dbus_message_is_method_call(m, "org.freedesktop.Notifications", "GetCapabilities"))
+        {
+            const char *caps[] = {"body"}, **list = caps;
+            dbus_message_append_args(reply, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING, &list, 1, DBUS_TYPE_INVALID);
+        }
+        else if (!dbus_message_is_method_call(m, "org.freedesktop.Notifications", "CloseNotification"))
+        {
+            dbus_message_unref(reply);
+            reply = dbus_message_new_error(m, DBUS_ERROR_UNKNOWN_METHOD, "unknown method");
+        }
+        dbus_connection_send(bus, reply, NULL);
+        dbus_message_unref(reply);
+        dbus_message_unref(m);
+    }
+    dbus_connection_flush(bus);
+}
+
 static void cover(XserverRegion input)
 {
     int f = focused_win;
@@ -746,6 +810,7 @@ void harp_linux_pump(void)
 {
     if (!adopted)
         adopt();
+    notifications();
     events();
     uint32_t now = anim_now();
     if (!stale && now - composed_at < 500 && !memcmp(seen, pixels, (size_t)sw * sh * 4))

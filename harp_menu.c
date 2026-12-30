@@ -30,6 +30,7 @@
  * 
  */
 #include <string.h>
+#include <stdlib.h>
 #include <strings.h>
 #include "harp_shell.h"
 #include <stdio.h>
@@ -64,6 +65,49 @@ static float s_cur = 0.0f, s_tgt = 0.0f;
 static int hover_cell = -1, hover_btn = 0;
 static char query[32];
 static int vis[MAX_LAUNCH_APPS], vis_count, volume = -1, sliding;
+
+static double expr(const char **p, int level);
+
+static double atom(const char **p)
+{
+    while (**p == ' ') (*p)++;
+    if (**p == '-') { (*p)++; return -atom(p); }
+    if (**p == '(') {
+        (*p)++;
+        double v = expr(p, 0);
+        if (**p == ')') (*p)++;
+        return v;
+    }
+    char *end;
+    double v = strtod(*p, &end);
+    *p = end;
+    return v;
+}
+
+static double expr(const char **p, int level)
+{
+    double v = level ? atom(p) : expr(p, 1);
+    for (;;) {
+        while (**p == ' ') (*p)++;
+        char op = **p;
+        if (level ? (op != '*' && op != '/') : (op != '+' && op != '-')) return v;
+        (*p)++;
+        double r = level ? atom(p) : expr(p, 1);
+        v = op == '*' ? v * r : op == '/' ? v / r : op == '+' ? v + r : v - r;
+    }
+}
+
+static const char *heading(void)
+{
+    static char line[80];
+    const char *p = query;
+    if (!query[0]) return "Apps";
+    if (!strpbrk(query, "+-*/") || !strchr("0123456789(-", query[0])) return query;
+    double v = expr(&p, 0);
+    if (*p) return query;
+    snprintf(line, sizeof(line), "%s = %.10g", query, v);
+    return line;
+}
 
 static void filter(void)
 {
@@ -535,7 +579,7 @@ void menu_draw(void)
     bb_rrect_a(L.px, L.py, L.pw, L.ph, MN_R, 0xA6101216u, ROUND_ALL);
     bb_rrect_ring(L.px, L.py, L.pw, L.ph, MN_R, 0x2EFFFFFFu);
     bb_rect_a(L.px + L.lw, L.py + MN_PAD, 1, L.ph - MN_PAD * 2, 0x22FFFFFFu);
-    bb_text_at(L.gx + 6, text_baseline(L.py + MN_PAD, 22, 15), 15, 0xF2F4F6, query[0] ? query : "Apps");
+    bb_text_at(L.gx + 6, text_baseline(L.py + MN_PAD, 22, 15), 15, 0xF2F4F6, heading());
     if (!query[0])
         bb_text_at(L.gx + L.gw - text_w_sz("Type to search", 12), text_baseline(L.py + MN_PAD, 22, 12), 12, 0x6E747C, "Type to search");
     draw_app_grid(&L);

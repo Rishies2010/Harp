@@ -1586,12 +1586,27 @@ static void show_desktop(void)
     }
 }
 
-static void shortcut_key(int code)
+static void shortcut_key(int key)
 {
+    int code = key & 0xFFF;
     int f = focused_win;
     int usable = f >= 0 && windows[f].active && !windows[f].minimized;
     if (code == KEY_D)
         show_desktop();
+    else if (code >= KEY_1 && code <= KEY_4)
+    {
+        if (!(key & 0x1000))
+            ws_switch(code - KEY_1);
+        else if (usable)
+            ws_send(f, code - KEY_1);
+    }
+    else if (code == KEY_T && usable)
+    {
+        windows[f].ontop = !windows[f].ontop;
+        z_raise(f);
+        shell_notify(0, windows[f].ontop ? "Pinned on top" : "No longer on top", windows[f].title);
+        damage_all();
+    }
 #ifndef HARP_BUILD_LINUX
     else if (code == KEY_ENTER)
     {
@@ -1684,6 +1699,7 @@ static void minimize_window(int idx)
 
 static void restore_window(int idx)
 {
+    ws_switch(windows[idx].ws);
     windows[idx].minimized = 0;
     z_raise(idx);
     set_focused_window(idx);
@@ -1915,26 +1931,13 @@ int main(int argc, char *argv[])
         if (wheel && menu_is_open())
             menu_scroll_by(wheel);
         if (input_consume_tab())
+            switcher_step();
+        int chosen = switcher_update(input_modifiers() & HARP_MOD_ALT);
+        if (chosen >= 0)
         {
-            int start = -1;
-            for (int i = 0; i < zcount; i++)
-                if (zstack[i] == focused_win)
-                {
-                    start = i;
-                    break;
-                }
-            for (int n = 1; n < zcount; n++)
-            {
-                int i = (start + n) % zcount;
-                int idx = zstack[i];
-                if (windows[idx].active && !windows[idx].minimized)
-                {
-                    z_raise(idx);
-                    set_focused_window(idx);
-                    damage_all();
-                    break;
-                }
-            }
+            z_raise(chosen);
+            set_focused_window(chosen);
+            damage_all();
         }
         if (moved)
         {

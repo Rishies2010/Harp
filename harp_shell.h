@@ -10,5 +10,7 @@ int shell_click(int x, int y, uint32_t *pid);
 void shell_step(uint32_t now);
 void shell_draw(void);
 int shell_rect(int i, int *x, int *y, int *w, int *h);
+void switcher_step(void);
+int switcher_update(int held);
 int volume_get(void);
 void volume_set(int pct);

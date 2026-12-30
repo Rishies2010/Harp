@@ -22,6 +22,9 @@ It started life inside the ZenOS tree and now lives here.
 | `Alt+Tab` | Switch windows |
 | `Super+Arrows` | Snap |
 | `Super+D` | Show desktop |
+| `Super+1..4` | Switch workspace |
+| `Super+Shift+1..4` | Move window |
+| `Super+T` | Keep on top |
 | `Super+Q` | Close |
 | `Super+Enter` | Terminal |
 | `Esc`     | Close the menu |
@@ -36,7 +39,7 @@ It expects the ZenOS tree around it (`userlib.h`, the sysroot, `vhd_man`), so a 
 
 ## Linux (X11)
 
-Needs the dev packages for X11, Xi, Xcomposite, Xdamage, Xfixes, Xext, FreeType and PAM.
+Needs the dev packages for X11, Xi, Xcomposite, Xdamage, Xfixes, Xext, FreeType, D-Bus and PAM.
 
     make -f linux.mk
     sudo make -f linux.mk install
