@@ -34,6 +34,7 @@
 #include <time.h>
 
 #include "harp_anim.h"
+#include <math.h>
 #include "harp_draw.h"
 #include "harp_menu.h"
 
@@ -93,17 +94,23 @@ static void damage_window(const window_t *w)
     damage_rect(x, y, wd, ht);
 }
 
+static float spring(float t)
+{
+    t = anim_clamp01(t);
+    return t >= 1.0f ? 1.0f : 1.0f - expf(-8.0f * t) * cosf(6.5f * t);
+}
+
 static void window_offsets(window_t *w, uint32_t now)
 {
     float t = (float)(now - w->anim_t0) / (float)ANIM_WIN_MS;
-    float travel = (float)((int)SCR_W - w->x);
-    if (w->anim_kind == ANIM_OPEN || w->anim_kind == ANIM_UNMIN) {
-        w->ax = (int)(travel * (1.0f - ease_out_cubic(t)));
-        w->ay = 0;
-    } else if (w->anim_kind == ANIM_MIN) {
-        w->ax = (int)(travel * ease_in_cubic(t));
-        w->ay = 0;
-    }
+    float travel = (float)((int)SCR_H - w->y);
+    w->ax = 0;
+    if (w->anim_kind == ANIM_OPEN)
+        w->ay = (int)(28.0f * (1.0f - spring(t)));
+    else if (w->anim_kind == ANIM_UNMIN)
+        w->ay = (int)(travel * (1.0f - spring(t)));
+    else if (w->anim_kind == ANIM_MIN)
+        w->ay = (int)(travel * ease_in_cubic(t));
 }
 
 void anim_window_start(int idx, int kind)
@@ -113,7 +120,7 @@ void anim_window_start(int idx, int kind)
     damage_window(w);
     w->anim_kind = kind;
     if (kind == ANIM_OPEN)
-        w->ws = current_ws, w->away = w->ontop = 0;
+        w->ws = current_ws, w->away = w->ontop = w->full = 0;
     w->anim_t0 = anim_now();
     window_offsets(w, w->anim_t0);
     damage_window(w);

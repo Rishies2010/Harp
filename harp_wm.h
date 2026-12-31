@@ -69,7 +69,7 @@ typedef struct {
 typedef struct {
     int      active;
     int      minimized;
-    int      ws, away, ontop;
+    int      ws, away, ontop, full;
     int      dirty_valid;
     int      anim_kind;
     uint32_t anim_t0;
@@ -145,6 +145,7 @@ int  window_visible(const window_t *w);
 #define WORKSPACES 4
 extern int current_ws;
 void ws_switch(int ws);
+int  fs_active(void);
 void ws_send(int idx, int ws);
 extern int dock_idx[MAX_LAUNCH_APPS];
 extern int dock_count;

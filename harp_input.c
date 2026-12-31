@@ -38,6 +38,7 @@
 #include <unistd.h>
 #include <linux/input.h>
 #include <poll.h>
+#include "harp_anim.h"
 #include <string.h>
 #include "harp_platform.h"
 
@@ -69,6 +70,7 @@ static int      s_eat_l    = 0;
 static int      s_snap     = 0;
 static int      s_typed[16];
 static int      s_typed_n  = 0;
+static uint32_t s_active   = 0;
 
 void input_init(int kbd_fd, int mouse_fd, uint32_t start_x, uint32_t start_y)
 {
@@ -118,6 +120,8 @@ int      input_consume_wheel(void) { int v = s_wheel; s_wheel = 0; return v; }
 int      input_consume_super(void) { int v = s_super; s_super = 0; return v; }
 int      input_consume_esc(void) { int v = s_esc; s_esc = 0; return v; }
 int      input_consume_lock(void) { int v = s_lock; s_lock = 0; return v; }
+uint32_t input_idle_ms(void) { if (!s_active) s_active = anim_now(); return anim_now() - s_active; }
+void     input_touch(void) { s_active = anim_now(); }
 int      input_consume_snap(void) { int v = s_snap; s_snap = 0; return v; }
 int      input_consume_typed(void)
 {
@@ -213,6 +217,11 @@ static void (*s_sink)(int key);
 
 static int handle_super(uint16_t code, int32_t value)
 {
+    s_active = anim_now();
+    if (code == KEY_MUTE || code == KEY_VOLUMEDOWN || code == KEY_VOLUMEUP || code == KEY_SYSRQ) {
+        if (value && !s_sink) s_snap = code;
+        return 1;
+    }
     if (code == KEY_LEFTMETA || code == KEY_RIGHTMETA) {
         if (value == 1) { s_meta = 1; s_combo = 0; }
         else if (value == 0) {
@@ -234,6 +243,7 @@ static int handle_super(uint16_t code, int32_t value)
         }
         if (!s_sink && (code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN ||
                         code == KEY_D || code == KEY_Q || code == KEY_ENTER || code == KEY_T ||
+                        code == KEY_F || code == KEY_SLASH || code == KEY_V ||
                         (code >= KEY_1 && code <= KEY_4))) {
             s_snap = code | ((s_mods & HARP_MOD_SHIFT) ? 0x1000 : 0);
             return 1;

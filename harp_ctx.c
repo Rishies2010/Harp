@@ -35,6 +35,10 @@ static const row_t app_rows[] = {
 static const row_t pinned_rows[] = {
     {"Open", CTX_RUN}, {"Run with Extra Power", CTX_ADMIN}, {0, 0}, {"Unpin from Dock", CTX_PIN}};
 
+static const row_t window_rows[] = {
+    {"Minimize", CTX_WIN_MIN}, {"Maximize", CTX_WIN_MAX}, {"Keep on Top", CTX_WIN_TOP},
+    {"Next Workspace", CTX_WIN_NEXT}, {0, 0}, {"Close", CTX_WIN_CLOSE}};
+
 static const row_t *rows;
 static int row_count, open_flag, ox, oy, height, hover = -1, armed;
 
@@ -72,8 +76,8 @@ void ctx_close(void)
 void ctx_open(int x, int y, int on_item)
 {
     ctx_close();
-    rows = on_item == 3 ? pinned_rows : on_item == 2 ? app_rows : on_item ? item_rows : desk_rows;
-    row_count = on_item >= 2 ? (int)(sizeof(app_rows) / sizeof(app_rows[0]))
+    rows = on_item == 4 ? window_rows : on_item == 3 ? pinned_rows : on_item == 2 ? app_rows : on_item ? item_rows : desk_rows;
+    row_count = on_item == 4 ? (int)(sizeof(window_rows) / sizeof(window_rows[0])) : on_item >= 2 ? (int)(sizeof(app_rows) / sizeof(app_rows[0]))
                 : on_item    ? (int)(sizeof(item_rows) / sizeof(item_rows[0]))
                              : (int)(sizeof(desk_rows) / sizeof(desk_rows[0]));
     oy = 0;

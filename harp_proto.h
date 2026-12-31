@@ -62,6 +62,7 @@
 #define WM_MSG_NOTIFY_BODY 11
 #define WM_MSG_TRAY_SET    12
 #define WM_MSG_TRAY_REMOVE 13
+#define WM_MSG_CLIP        14
 #define HARP_EVENT_TRAY    11
 
 #define HARP_MOD_SHIFT 0x01

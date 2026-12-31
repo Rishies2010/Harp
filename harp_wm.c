@@ -360,6 +360,11 @@ void ws_send(int idx, int ws)
     damage_all();
 }
 
+int fs_active(void)
+{
+    return focused_win >= 0 && windows[focused_win].active && !windows[focused_win].minimized && windows[focused_win].full;
+}
+
 int window_visible(const window_t *w)
 {
     return w->active && (!w->minimized || w->anim_kind == ANIM_MIN);
@@ -440,6 +445,8 @@ int running_dash_layout(int *x, int *y, int *w, int *visible_count)
 
 int dash_btn_at(int x, int y)
 {
+    if (fs_active())
+        return -1;
     int rx = 0, ry = 0, total_w = 0, visible = 0;
     if (!running_dash_layout(&rx, &ry, &total_w, &visible)) return -1;
     if (x < rx || x >= rx + total_w || y < ry || y >= ry + DASH_H) return -1;
@@ -456,6 +463,8 @@ int dash_btn_at(int x, int y)
 
 int launcher_btn_at(int x, int y)
 {
+    if (fs_active())
+        return -1;
     int lx = 0, ly = 0, lw = 0;
     if (!launcher_dash_layout(&lx, &ly, &lw)) return -1;
     if (x < lx || x >= lx + lw || y < ly - 10 || y >= ly + DASH_H) return -1;
@@ -469,6 +478,8 @@ int launcher_btn_at(int x, int y)
 
 int screenshot_btn_at(int x, int y)
 {
+    if (fs_active())
+        return 0;
     int sx = 0, sy = 0, sw = 0;
     screenshot_dash_layout(&sx, &sy, &sw);
     return (x >= sx && x < sx + sw && y >= sy && y < sy + DASH_H) ? 0 : -1;
@@ -476,6 +487,8 @@ int screenshot_btn_at(int x, int y)
 
 int start_btn_at(int x, int y)
 {
+    if (fs_active())
+        return 0;
     int px = 0, py = 0, pw = 0;
     start_dash_layout(&px, &py, &pw);
     return (x >= px && x < px + pw && y >= py - 6 && y < py + DASH_H) ? 0 : -1;

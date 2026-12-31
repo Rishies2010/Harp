@@ -24,6 +24,7 @@
 #include "harp_draw.h"
 #include "harp_menu.h"
 #include "harp_shell.h"
+#include "harp_panels.h"
 
 typedef struct
 {
@@ -53,8 +54,8 @@ static Window check;
 #define INTERN(a) a_##a = XInternAtom(dpy, #a, False);
 ATOMS(DECLARE)
 
-static const KeySym combos[] = {XK_Return, XK_q, XK_f, XK_Up, XK_l, XK_Left, XK_Right, XK_Down, XK_d, XK_t, XK_1, XK_2, XK_3, XK_4};
-static const KeySym media[] = {XF86XK_AudioRaiseVolume, XF86XK_AudioLowerVolume, XF86XK_AudioMute};
+static const KeySym combos[] = {XK_Return, XK_q, XK_f, XK_Up, XK_l, XK_Left, XK_Right, XK_Down, XK_d, XK_t, XK_1, XK_2, XK_3, XK_4, XK_slash, XK_v};
+static const KeySym media[] = {XF86XK_AudioRaiseVolume, XF86XK_AudioLowerVolume, XF86XK_AudioMute, XK_Print};
 
 static int find(Window win)
 {
@@ -223,7 +224,7 @@ static void activate(int i)
 static void fullscreen(int i, int on)
 {
     client_t *c = &clients[i];
-    c->full = on;
+    windows[i].full = c->full = on;
     if (on)
         XMoveResizeWindow(dpy, c->win, 0, 0, sw, sh);
     else
@@ -283,12 +284,6 @@ static void shortcuts(void)
 static void shortcut(XKeyEvent *k)
 {
     KeySym s = XLookupKeysym(k, 0);
-    if (s == XF86XK_AudioRaiseVolume)
-        run("wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+");
-    else if (s == XF86XK_AudioLowerVolume)
-        run("wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-");
-    else if (s == XF86XK_AudioMute)
-        run("wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle");
     if (modal)
         return;
     int f = focused_win;
@@ -302,8 +297,122 @@ static void shortcut(XKeyEvent *k)
         fullscreen(f, !clients[f].full);
 }
 
+static Window tray[8];
+static int tray_n;
+static Atom a_tray;
+
+static void tray_claim(void)
+{
+    a_tray = XInternAtom(dpy, "_NET_SYSTEM_TRAY_OPCODE", False);
+    Atom own = XInternAtom(dpy, "_NET_SYSTEM_TRAY_S0", False), manager = XInternAtom(dpy, "MANAGER", False);
+    XSetSelectionOwner(dpy, own, check, CurrentTime);
+    XEvent e = {.xclient = {.type = ClientMessage, .window = root, .format = 32}};
+    e.xclient.message_type = manager;
+    e.xclient.data.l[0] = CurrentTime;
+    e.xclient.data.l[1] = (long)own;
+    e.xclient.data.l[2] = (long)check;
+    XSendEvent(dpy, root, False, StructureNotifyMask, &e);
+}
+
+static int tray_has(Window win)
+{
+    for (int i = 0; i < tray_n; i++)
+        if (tray[i] == win)
+            return 1;
+    return 0;
+}
+
+static void tray_dock(Window win)
+{
+    if (tray_n == 8 || tray_has(win))
+        return;
+    tray[tray_n++] = win;
+    XSelectInput(dpy, win, StructureNotifyMask);
+    XResizeWindow(dpy, win, 18, 18);
+    XMapRaised(dpy, win);
+    XEvent e = {.xclient = {.type = ClientMessage, .window = win, .format = 32}};
+    e.xclient.message_type = XInternAtom(dpy, "_XEMBED", False);
+    e.xclient.data.l[0] = CurrentTime;
+    e.xclient.data.l[3] = (long)check;
+    XSendEvent(dpy, win, False, NoEventMask, &e);
+}
+
+static void tray_drop(Window win)
+{
+    for (int i = 0; i < tray_n; i++)
+        if (tray[i] == win)
+        {
+            shell_tray_remove(0x80000000u | (uint32_t)win);
+            tray[i] = tray[--tray_n];
+            return;
+        }
+}
+
+static char owned[1024];
+static Atom a_clip, a_targets, a_paste;
+static int clip_event;
+
+static void clip_watch(void)
+{
+    int error;
+    a_clip = XInternAtom(dpy, "CLIPBOARD", False);
+    a_targets = XInternAtom(dpy, "TARGETS", False);
+    a_paste = XInternAtom(dpy, "HARP_PASTE", False);
+    if (XFixesQueryExtension(dpy, &clip_event, &error))
+        XFixesSelectSelectionInput(dpy, check, a_clip, XFixesSetSelectionOwnerNotifyMask);
+}
+
+void harp_linux_copy(const char *text)
+{
+    snprintf(owned, sizeof(owned), "%s", text);
+    XSetSelectionOwner(dpy, a_clip, check, CurrentTime);
+}
+
+static void clip_event_handle(XEvent *e)
+{
+    if (e->type == clip_event + XFixesSelectionNotify)
+    {
+        if (((XFixesSelectionNotifyEvent *)e)->owner != check)
+            XConvertSelection(dpy, a_clip, a_UTF8_STRING, a_paste, check, CurrentTime);
+    }
+    else if (e->type == SelectionNotify && e->xselection.property == a_paste)
+    {
+        Atom type;
+        int fmt;
+        unsigned long n, left;
+        unsigned char *data = NULL;
+        if (!XGetWindowProperty(dpy, check, a_paste, 0, 255, True, a_UTF8_STRING, &type, &fmt, &n, &left, &data) && data && n)
+            clip_add((char *)data);
+        if (data)
+            XFree(data);
+    }
+    else if (e->type == SelectionRequest)
+    {
+        XSelectionRequestEvent *q = &e->xselectionrequest;
+        XEvent r = {.xselection = {.type = SelectionNotify, .requestor = q->requestor, .selection = q->selection,
+                                   .target = q->target, .property = None, .time = q->time}};
+        if (q->target == a_targets)
+        {
+            Atom can[] = {a_UTF8_STRING, XA_STRING};
+            XChangeProperty(dpy, q->requestor, q->property, XA_ATOM, 32, PropModeReplace, (unsigned char *)can, 2);
+            r.xselection.property = q->property;
+        }
+        else if (q->target == a_UTF8_STRING || q->target == XA_STRING)
+        {
+            XChangeProperty(dpy, q->requestor, q->property, q->target, 8, PropModeReplace, (unsigned char *)owned, (int)strlen(owned));
+            r.xselection.property = q->property;
+        }
+        XSendEvent(dpy, q->requestor, False, NoEventMask, &r);
+    }
+}
+
 static void message(XClientMessageEvent *m)
 {
+    if (m->message_type == a_tray && m->data.l[1] == 0)
+    {
+        tray_dock((Window)m->data.l[2]);
+        return;
+    }
     int i = find(m->window);
     if (i < 0)
         return;
@@ -413,6 +522,8 @@ int zen_fbinfo(fb_info_t *fb)
         return -1;
     }
     announce();
+    tray_claim();
+    clip_watch();
     shortcuts();
     int major = 2, minor = 2;
     XIQueryVersion(dpy, &major, &minor);
@@ -450,6 +561,8 @@ int harp_linux_input(int *kbd_fd, int *mouse_fd)
 
 static void manage(Window win)
 {
+    if (tray_has(win))
+        return;
     XWindowAttributes a;
     int i = 0;
     while (i < MAX_WINDOWS && windows[i].active)
@@ -548,6 +661,7 @@ static void events(void)
         XNextEvent(dpy, &e);
         if (e.type != GenericEvent && (e.type != ConfigureNotify || e.xconfigure.override_redirect))
             stale = 1;
+        clip_event_handle(&e);
         if (e.type == GenericEvent && e.xcookie.extension == xi_op && XGetEventData(dpy, &e.xcookie))
         {
             int t = e.xcookie.evtype, d = ((XIRawEvent *)e.xcookie.data)->detail;
@@ -567,6 +681,8 @@ static void events(void)
             if (e.type == KeyPress)
                 shortcut(&e.xkey);
         }
+        else if (e.type == DestroyNotify && tray_has(e.xdestroywindow.window))
+            tray_drop(e.xdestroywindow.window);
         else if (e.type == ClientMessage)
             message(&e.xclient);
         else if (e.type == PropertyNotify && (e.xproperty.atom == a__NET_WM_NAME || e.xproperty.atom == XA_WM_NAME))
@@ -761,6 +877,30 @@ static void notifications(void)
     dbus_connection_flush(bus);
 }
 
+static void tray_sync(XserverRegion input)
+{
+    for (int i = 0; i < tray_n; i++)
+    {
+        int x, y;
+        shell_tray_set(0x80000000u | (uint32_t)tray[i], "", 0);
+        if (!shell_tray_cell(0x80000000u | (uint32_t)tray[i], &x, &y))
+            continue;
+        XMoveWindow(dpy, tray[i], x, y);
+        XImage *g = XGetImage(dpy, tray[i], 0, 0, 18, 18, AllPlanes, ZPixmap);
+        if (!g)
+            continue;
+        for (int row = 0; row < 18; row++)
+        {
+            uint32_t *src = (uint32_t *)(g->data + row * g->bytes_per_line), *dst = output + (size_t)(y + row) * sw + x;
+            for (int col = 0; col < 18; col++)
+                if (g->depth != 32 || src[col] >> 24)
+                    dst[col] = src[col] | 0xFF000000u;
+        }
+        XDestroyImage(g);
+        area(input, x, y, 18, 18, 1);
+    }
+}
+
 static void cover(XserverRegion input)
 {
     int f = focused_win;
@@ -838,13 +978,15 @@ void harp_linux_pump(void)
     memcpy(output, pixels, (size_t)sw * sh * 4);
     if (!modal)
     {
+        if (!fs_active())
+            tray_sync(input);
         cover(input);
         popups(input);
     }
-    for (int k = 0; k < 2 && !modal; k++)
+    for (int k = 0; k < 4 && !modal; k++)
     {
         int x, y, w, h;
-        if (shell_rect(k, &x, &y, &w, &h))
+        if (k < 2 ? shell_rect(k, &x, &y, &w, &h) : panels_rect(k - 2, &x, &y, &w, &h))
             area(input, x, y, w, h, 0);
     }
     XFixesSetWindowShapeRegion(dpy, overlay, ShapeInput, 0, 0, input);

@@ -35,6 +35,7 @@ int harp_x_modal(void);
 void harp_x_unmodal(int *unused);
 int harp_linux_auth(const char *user);
 void harp_linux_elevate(const char *cmd);
+void harp_linux_copy(const char *text);
 const char *harp_linux_root(void);
 void harp_linux_open(const char *what, const char *arg);
 FILE *harp_x_apps(void);

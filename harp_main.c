@@ -46,6 +46,7 @@
 #include "harp_platform.h"
 #include "harp_lock.h"
 #include "harp_shell.h"
+#include "harp_panels.h"
 #include <dirent.h>
 #include <signal.h>
 #include "harp_proto.h"
@@ -983,6 +984,11 @@ static void poll_ipc(void)
             else
                 shell_tray_set(msg.pid, msg.title, (uint32_t)msg.x);
         }
+        else if (msg.type == WM_MSG_CLIP)
+        {
+            msg.title[63] = 0;
+            clip_chunk(msg.title, msg.x);
+        }
         else if (msg.type == WM_MSG_TRAY_REMOVE)
             shell_tray_remove(msg.pid);
         else if (msg.type == WM_MSG_RELOAD_BG)
@@ -1591,6 +1597,26 @@ static void shortcut_key(int key)
     int code = key & 0xFFF;
     int f = focused_win;
     int usable = f >= 0 && windows[f].active && !windows[f].minimized;
+    if (code == KEY_SYSRQ)
+    {
+        save_screenshot();
+        return;
+    }
+    if (code == KEY_MUTE || code == KEY_VOLUMEDOWN || code == KEY_VOLUMEUP)
+    {
+        volume_key(code == KEY_MUTE ? 0 : code == KEY_VOLUMEUP ? 5 : -5);
+        return;
+    }
+    if (code == KEY_V)
+    {
+        clip_toggle();
+        return;
+    }
+    if (code == KEY_SLASH)
+    {
+        sheet_toggle();
+        return;
+    }
     if (code == KEY_D)
         show_desktop();
     else if (code >= KEY_1 && code <= KEY_4)
@@ -1619,9 +1645,49 @@ static void shortcut_key(int key)
     }
     else if (code == KEY_Q && usable)
         send_close_req(f);
+    else if (code == KEY_F && usable && windows[f].resizable)
+    {
+        static struct { int x, y, w, h; } back[MAX_WINDOWS];
+        window_t *w = &windows[f];
+        w->full = !w->full;
+        if (w->full)
+        {
+            back[f] = (__typeof__(back[0])){w->x, w->y, w->w, w->h};
+            w->x = 0;
+            w->y = -TITLEBAR_H;
+            resize_to(w, (int)SCR_W, (int)SCR_H);
+        }
+        else
+        {
+            w->x = back[f].x;
+            w->y = back[f].y;
+            resize_to(w, back[f].w, back[f].h);
+        }
+        damage_all();
+    }
 #endif
     else if (usable && (code == KEY_LEFT || code == KEY_RIGHT || code == KEY_UP || code == KEY_DOWN))
         snap_window(f, code);
+}
+
+static void window_action(int i, int action)
+{
+    if (i < 0 || !windows[i].active)
+        return;
+    if (action == CTX_WIN_MIN)
+        minimize_window(i);
+    else if (action == CTX_WIN_MAX)
+        snap_window(i, snaps[i].on ? KEY_DOWN : KEY_UP);
+    else if (action == CTX_WIN_TOP)
+    {
+        windows[i].ontop = !windows[i].ontop;
+        z_raise(i);
+    }
+    else if (action == CTX_WIN_NEXT)
+        ws_send(i, (current_ws + 1) % WORKSPACES);
+    else if (action == CTX_WIN_CLOSE)
+        send_close_req(i);
+    damage_all();
 }
 
 static void run_elevated(int idx)
@@ -1907,9 +1973,14 @@ int main(int argc, char *argv[])
         }
         if (input_consume_lock())
             lock_session();
-        input_set_kbd_grab(menu_is_visible() || ctx_is_open());
+        input_set_kbd_grab(menu_is_visible() || ctx_is_open() || clip_open());
         for (int k; (k = input_consume_typed());)
         {
+            if (clip_open())
+            {
+                clip_key(k);
+                continue;
+            }
             int app = menu_type(k);
             if (app >= 0)
             {
@@ -1921,6 +1992,12 @@ int main(int argc, char *argv[])
             shortcut_key(code);
         menu_pointer((int)mx, (int)my, btn & 1);
         shell_step(anim_now());
+        if (input_idle_ms() > 600000u)
+        {
+            if (!fs_active())
+                lock_session();
+            input_touch();
+        }
         if (input_consume_esc())
         {
             ctx_close();
@@ -1967,7 +2044,20 @@ int main(int argc, char *argv[])
         int pick = -1;
         if ((btn & 4) && !(prev_btn & 4))
             pick = menu_is_visible() ? menu_app_at((int)mx, (int)my) : launcher_btn_at((int)mx, (int)my);
-        if (pick >= 0)
+        int bar = -1;
+        if ((btn & 4) && !(prev_btn & 4) && !menu_is_visible())
+        {
+            int hw = win_at((int)mx, (int)my);
+            if (hw >= 0 && titlebar_at(hw, (int)mx, (int)my))
+                bar = hw;
+        }
+        if (bar >= 0)
+        {
+            ctx_app = bar;
+            ctx_open((int)mx, (int)my, 4);
+            ctx_swallow = 1;
+        }
+        else if (pick >= 0)
         {
             ctx_app = pick;
             ctx_open((int)mx, (int)my, launcher_apps[pick].dock ? 3 : 2);
@@ -1991,7 +2081,18 @@ int main(int argc, char *argv[])
             drag_win = -1;
             int consumed = 0;
             uint32_t from = 0;
-            if (!ctx_is_open() && shell_click((int)mx, (int)my, &from))
+            if (!ctx_is_open() && panels_click((int)mx, (int)my))
+            {
+                consumed = 1;
+                ctx_swallow = 1;
+            }
+            else if (!ctx_is_open() && !menu_is_visible() && !fs_active() && (int)mx < 110 && (int)my >= dash_area_top())
+            {
+                cal_toggle();
+                consumed = 1;
+                ctx_swallow = 1;
+            }
+            else if (!ctx_is_open() && shell_click((int)mx, (int)my, &from))
             {
                 if (from)
                     tray_activate(from);
@@ -2006,6 +2107,8 @@ int main(int argc, char *argv[])
                     compose_pending();
                     save_screenshot();
                 }
+                else if (action >= CTX_WIN_MIN && action <= CTX_WIN_CLOSE)
+                    window_action(ctx_app, action);
                 else if (action == CTX_RUN || action == CTX_ADMIN || action == CTX_PIN)
                 {
                     if (action == CTX_PIN)
@@ -2166,6 +2269,16 @@ int main(int argc, char *argv[])
                 ny = 0;
             if (ny > limit_y)
                 ny = limit_y;
+            if (snaps[drag_win].on)
+            {
+                snaps[drag_win].on = 0;
+                resize_to(&windows[drag_win], snaps[drag_win].w, snaps[drag_win].h);
+                drag_base_x = (int)mx - snaps[drag_win].w / 2;
+                drag_start_x = (int)mx;
+                nx = drag_base_x;
+            }
+            magnet(drag_win, &nx, &ny);
+            preview_set(!windows[drag_win].resizable ? 0 : (int)mx <= 2 ? 1 : (int)mx >= (int)SCR_W - 3 ? 2 : (int)my <= 2 ? 3 : 0);
             damage_window_idx(drag_win);
             windows[drag_win].x = nx;
             windows[drag_win].y = ny;
@@ -2189,6 +2302,13 @@ int main(int argc, char *argv[])
                 clamp_window(&windows[drag_win]);
                 damage_window_idx(drag_win);
             }
+            if (drag_win >= 0 && dragging)
+            {
+                int z = (int)mx <= 2 ? KEY_LEFT : (int)mx >= (int)SCR_W - 3 ? KEY_RIGHT : (int)my <= 2 ? KEY_UP : 0;
+                if (z && windows[drag_win].resizable)
+                    snap_window(drag_win, z);
+            }
+            preview_set(0);
             drag_win = -1;
             dragging = 0;
         }

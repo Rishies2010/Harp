@@ -52,6 +52,8 @@ int input_consume_super(void);
 int input_consume_esc(void);
 int input_consume_lock(void);
 int input_consume_snap(void);
+uint32_t input_idle_ms(void);
+void input_touch(void);
 int input_consume_typed(void);
 void input_set_kbd_grab(int on);
 

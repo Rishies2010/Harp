@@ -1,0 +1,287 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include "harp_panels.h"
+#include "harp_shell.h"
+#include "harp_input.h"
+#include "harp_wm.h"
+#include "harp_draw.h"
+
+#define CLIPS 9
+#define CLIP_LEN 1024
+#define CLIP_W 440
+#define CLIP_ROW 38
+#define CAL_W 300
+#define CAL_H 290
+#define MAGNET 14
+
+static char clips[CLIPS][CLIP_LEN], pending[CLIP_LEN];
+static int clip_count, clip_shown, cal_shown, cal_shift, zone;
+
+void clip_add(const char *text)
+{
+    if (!text || !*text)
+        return;
+    char copy[CLIP_LEN];
+    snprintf(copy, sizeof(copy), "%s", text);
+    int at = 0;
+    while (at < clip_count && strcmp(clips[at], copy))
+        at++;
+    if (at == clip_count && clip_count < CLIPS)
+        clip_count++;
+    if (at == CLIPS)
+        at--;
+    memmove(clips[1], clips[0], (size_t)at * CLIP_LEN);
+    memcpy(clips[0], copy, CLIP_LEN);
+    damage_all();
+}
+
+void clip_chunk(const char *text, int more)
+{
+    strncat(pending, text, sizeof(pending) - strlen(pending) - 1);
+    if (more)
+        return;
+    clip_add(pending);
+#ifdef HARP_BUILD_LINUX
+    harp_linux_copy(pending);
+#endif
+    pending[0] = 0;
+}
+
+static void type_text(const char *s)
+{
+#ifdef HARP_BUILD_LINUX
+    harp_linux_copy(s);
+    shell_notify(0, "Copied to clipboard", "Press Ctrl+V to paste");
+#else
+    for (int n = 0; *s && n < 512 && focused_win >= 0; s++, n++)
+        for (uint16_t code = 1; code < 58; code++)
+        {
+            uint32_t mods = 0;
+            int k = translate_key(code, mods, 1);
+            if (k != (unsigned char)*s)
+                k = translate_key(code, mods = HARP_MOD_SHIFT, 1);
+            if (k != (unsigned char)*s)
+                continue;
+            send_key_event(focused_win, code, 1, mods, k);
+            send_key_event(focused_win, code, 0, mods, k);
+            break;
+        }
+#endif
+}
+
+static void clip_pick(int i)
+{
+    char text[CLIP_LEN];
+    if (i < 0 || i >= clip_count)
+        return;
+    memcpy(text, clips[i], CLIP_LEN);
+    clip_shown = 0;
+    clip_add(text);
+    type_text(text);
+    damage_all();
+}
+
+void clip_toggle(void)
+{
+    clip_shown = !clip_shown;
+    cal_shown = 0;
+    damage_all();
+}
+
+int clip_open(void)
+{
+    return clip_shown;
+}
+
+void clip_key(int key)
+{
+    if (key >= '1' && key <= '9')
+        clip_pick(key - '1');
+    else if (key == '\n')
+        clip_pick(0);
+}
+
+void cal_toggle(void)
+{
+    cal_shown = !cal_shown;
+    cal_shift = 0;
+    clip_shown = 0;
+    damage_all();
+}
+
+static int clip_box(int *x, int *y, int *w, int *h)
+{
+    *w = CLIP_W;
+    *h = 56 + (clip_count ? clip_count : 1) * CLIP_ROW;
+    *x = ((int)SCR_W - *w) / 2;
+    *y = ((int)SCR_H - *h) / 2;
+    return clip_shown;
+}
+
+static int cal_box(int *x, int *y, int *w, int *h)
+{
+    *w = CAL_W;
+    *h = CAL_H;
+    *x = DASH_PAD;
+    *y = dash_area_top() - CAL_H - 10;
+    return cal_shown;
+}
+
+int panels_rect(int i, int *x, int *y, int *w, int *h)
+{
+    return i ? cal_box(x, y, w, h) : clip_box(x, y, w, h);
+}
+
+int panels_click(int px, int py)
+{
+    int x, y, w, h;
+    if (clip_box(&x, &y, &w, &h))
+    {
+        if (px >= x && px < x + w && py >= y + 46 && py < y + h)
+            clip_pick((py - y - 46) / CLIP_ROW);
+        else
+            clip_shown = 0;
+        damage_all();
+        return 1;
+    }
+    if (cal_box(&x, &y, &w, &h))
+    {
+        damage_all();
+        if (px < x || px >= x + w || py < y || py >= y + h)
+        {
+            cal_shown = 0;
+            return 0;
+        }
+        if (py < y + 48)
+            cal_shift += px < x + 60 ? -1 : px > x + w - 60 ? 1 : 0;
+        return 1;
+    }
+    return 0;
+}
+
+static void centered(int cx, int y, int size, uint32_t color, const char *s)
+{
+    bb_text_at(cx - text_w_sz(s, size) / 2, text_baseline(y, 24, size), size, color, s);
+}
+
+static void draw_calendar(int x, int y)
+{
+    static const char *const months[] = {"January", "February", "March", "April", "May", "June", "July",
+                                         "August", "September", "October", "November", "December"};
+    static const char *const days[] = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
+    time_t now = time(NULL);
+    struct tm today = *localtime(&now), first = today;
+    first.tm_mday = 1;
+    first.tm_mon += cal_shift;
+    first.tm_hour = 12;
+    mktime(&first);
+    struct tm next = first;
+    next.tm_mon++;
+    next.tm_mday = 0;
+    mktime(&next);
+    shell_card(x, y, CAL_W, CAL_H);
+    char title[48];
+    snprintf(title, sizeof(title), "%s %d", months[first.tm_mon], first.tm_year + 1900);
+    centered(x + CAL_W / 2, y + 14, 15, 0xF2F4F6, title);
+    centered(x + 30, y + 14, 16, 0x0A84FF, "<");
+    centered(x + CAL_W - 30, y + 14, 16, 0x0A84FF, ">");
+    for (int i = 0; i < 7; i++)
+        centered(x + 24 + i * 42, y + 48, 12, 0x6E747C, days[i]);
+    for (int d = 1; d <= next.tm_mday; d++)
+    {
+        int slot = first.tm_wday + d - 1, cx = x + 24 + slot % 7 * 42, cy = y + 80 + slot / 7 * 34;
+        char num[4];
+        snprintf(num, sizeof(num), "%d", d);
+        if (!cal_shift && d == today.tm_mday)
+            bb_circle_a((float)cx, (float)cy + 12, 14.0f, 0xFF0A84FFu);
+        centered(cx, cy, 13, 0xF2F4F6, num);
+    }
+}
+
+static void draw_clips(int x, int y, int w, int h)
+{
+    shell_card(x, y, w, h);
+    bb_text_at(x + 18, text_baseline(y + 12, 24, 15), 15, 0xF2F4F6, "Clipboard");
+    if (!clip_count)
+        bb_text_at(x + 18, text_baseline(y + 46, CLIP_ROW, 13), 13, 0x9AA0A8, "Nothing copied yet");
+    for (int i = 0; i < clip_count; i++)
+    {
+        char num[4], flat[80], line[80];
+        snprintf(num, sizeof(num), "%d", i + 1);
+        snprintf(flat, sizeof(flat), "%.79s", clips[i]);
+        for (char *p = flat; *p; p++)
+            if ((unsigned char)*p < 32)
+                *p = ' ';
+        fit_text(line, sizeof(line), flat, w - 70, 13);
+        bb_rect_a(x + 18, y + 46 + i * CLIP_ROW, w - 36, 1, 0x1EFFFFFFu);
+        bb_text_at(x + 18, text_baseline(y + 46 + i * CLIP_ROW, CLIP_ROW, 12), 12, 0x0A84FF, num);
+        bb_text_at(x + 44, text_baseline(y + 46 + i * CLIP_ROW, CLIP_ROW, 13), 13, 0xF2F4F6, line);
+    }
+}
+
+void panels_draw(void)
+{
+    int x, y, w, h;
+    if (zone)
+    {
+        int zw = zone == 3 ? (int)SCR_W : (int)SCR_W / 2;
+        bb_rrect_a(zone == 2 ? zw + 8 : 8, 8, zw - 16, dash_area_top() - 16, 14, 0x300A84FFu, ROUND_ALL);
+        bb_rrect_ring(zone == 2 ? zw + 8 : 8, 8, zw - 16, dash_area_top() - 16, 14, 0x900A84FFu);
+    }
+    if (cal_box(&x, &y, &w, &h))
+        draw_calendar(x, y);
+    if (clip_box(&x, &y, &w, &h))
+        draw_clips(x, y, w, h);
+}
+
+void preview_set(int z)
+{
+    if (z != zone)
+        damage_all();
+    zone = z;
+}
+
+static void pull(int *best, int *value, int candidate)
+{
+    int d = abs(candidate - *value);
+    if (d < *best)
+    {
+        *best = d;
+        *value = candidate;
+    }
+}
+
+void magnet(int idx, int *x, int *y)
+{
+    int w = windows[idx].w, h = windows[idx].h + TITLEBAR_H, bx = MAGNET, by = MAGNET;
+    int sx = *x, sy = *y;
+    pull(&bx, &sx, 0);
+    pull(&bx, &sx, (int)SCR_W - w);
+    pull(&by, &sy, 0);
+    pull(&by, &sy, dash_area_top() - h);
+    for (int i = 0; i < MAX_WINDOWS; i++)
+    {
+        window_t *o = &windows[i];
+        if (i == idx || !o->active || o->minimized)
+            continue;
+        int ow = o->w, oh = o->h + TITLEBAR_H;
+        if (*y < o->y + oh + MAGNET && *y + h > o->y - MAGNET)
+        {
+            pull(&bx, &sx, o->x + ow);
+            pull(&bx, &sx, o->x - w);
+            pull(&bx, &sx, o->x);
+            pull(&bx, &sx, o->x + ow - w);
+        }
+        if (*x < o->x + ow + MAGNET && *x + w > o->x - MAGNET)
+        {
+            pull(&by, &sy, o->y + oh);
+            pull(&by, &sy, o->y - h);
+            pull(&by, &sy, o->y);
+            pull(&by, &sy, o->y + oh - h);
+        }
+    }
+    *x = sx;
+    *y = sy;
+}

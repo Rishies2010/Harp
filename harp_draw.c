@@ -39,6 +39,7 @@
 
 #include "harp_draw.h"
 #include "harp_shell.h"
+#include "harp_panels.h"
 #include "harp_wm.h"
 #include "harp_anim.h"
 #include "harp_menu.h"
@@ -256,10 +257,113 @@ void bb_rrect_a(int x, int y, int w, int h, int r, uint32_t argb, round_corners_
     rrect_core(x, y, w, h, r, argb & 0xFFFFFFu, argb >> 24, corners, 0);
 }
 
+#define MAT_SCALE 4
+#define MAT_RADIUS 3
+#define MAT_SLOTS 24
+
+static struct { int x, y, w, h; } mats[MAT_SLOTS];
+static int mat_next;
+
+static void mat_note(int x, int y, int w, int h)
+{
+    for (int i = 0; i < MAT_SLOTS; i++)
+        if (mats[i].x == x && mats[i].y == y && mats[i].w == w && mats[i].h == h) return;
+    mats[mat_next].x = x;
+    mats[mat_next].y = y;
+    mats[mat_next].w = w;
+    mats[mat_next].h = h;
+    mat_next = (mat_next + 1) % MAT_SLOTS;
+}
+
+static void box_pass(uint32_t *dst, const uint32_t *src, int len, int lines, int step, int stride)
+{
+    for (int l = 0; l < lines; l++) {
+        const uint32_t *s = src + l * stride;
+        uint32_t *d = dst + l * stride;
+        int r = 0, g = 0, b = 0, n = MAT_RADIUS * 2 + 1;
+        for (int i = -MAT_RADIUS; i <= MAT_RADIUS; i++) {
+            uint32_t c = s[(i < 0 ? 0 : i >= len ? len - 1 : i) * step];
+            r += (c >> 16) & 255; g += (c >> 8) & 255; b += c & 255;
+        }
+        for (int i = 0; i < len; i++) {
+            d[i * step] = (uint32_t)(r / n) << 16 | (uint32_t)(g / n) << 8 | (uint32_t)(b / n);
+            int out = i - MAT_RADIUS, in = i + MAT_RADIUS + 1;
+            uint32_t o = s[(out < 0 ? 0 : out) * step], c = s[(in >= len ? len - 1 : in) * step];
+            r += (int)((c >> 16) & 255) - (int)((o >> 16) & 255);
+            g += (int)((c >> 8) & 255) - (int)((o >> 8) & 255);
+            b += (int)(c & 255) - (int)(o & 255);
+        }
+    }
+}
+
+static uint32_t mix(uint32_t a, uint32_t b, int t)
+{
+    uint32_t rb = (((a & 0xFF00FFu) * (uint32_t)(256 - t) + (b & 0xFF00FFu) * (uint32_t)t) >> 8) & 0xFF00FFu;
+    uint32_t g = (((a & 0x00FF00u) * (uint32_t)(256 - t) + (b & 0x00FF00u) * (uint32_t)t) >> 8) & 0x00FF00u;
+    return rb | g;
+}
+
+static int vivid(int c, int luma)
+{
+    int v = luma + (c - luma) * 7 / 4;
+    return v < 0 ? 0 : v > 255 ? 255 : v;
+}
+
 void bb_rrect_backdrop(int x, int y, int w, int h, int r)
 {
-    if (!s_bgblur) return;
-    rrect_core(x, y, w, h, r, 0, 255, ROUND_ALL, 1);
+    if (w < MAT_SCALE || h < MAT_SCALE || !clip_hit(x, y, w, h)) return;
+    mat_note(x, y, w, h);
+    int bx = x < 0 ? 0 : x, by = y < 0 ? 0 : y;
+    int ex = x + w > (int)SCR_W ? (int)SCR_W : x + w, ey = y + h > (int)SCR_H ? (int)SCR_H : y + h;
+    int sw = (ex - bx) / MAT_SCALE + 2, sh = (ey - by) / MAT_SCALE + 2;
+    if (ex <= bx || ey <= by) return;
+    uint32_t *a = malloc((size_t)sw * sh * 8);
+    if (!a) return;
+    uint32_t *b = a + (size_t)sw * sh;
+    for (int j = 0; j < sh; j++)
+        for (int i = 0; i < sw; i++) {
+            int sr = 0, sg = 0, sb = 0;
+            for (int k = 0; k < 4; k++) {
+                int px = bx + i * MAT_SCALE + (k & 1) * 2, py = by + j * MAT_SCALE + (k & 2);
+                uint32_t c = s_backbuf[(size_t)(py >= ey ? ey - 1 : py) * SCR_W + (px >= ex ? ex - 1 : px)];
+                sr += (c >> 16) & 255; sg += (c >> 8) & 255; sb += c & 255;
+            }
+            a[j * sw + i] = (uint32_t)(sr / 4) << 16 | (uint32_t)(sg / 4) << 8 | (uint32_t)(sb / 4);
+        }
+    for (int n = 0; n < 3; n++) {
+        box_pass(b, a, sw, sh, 1, sw);
+        box_pass(a, b, sh, sw, sw, 1);
+    }
+    for (int i = 0; i < sw * sh; i++) {
+        int cr = (a[i] >> 16) & 255, cg = (a[i] >> 8) & 255, cb = a[i] & 255, l = (cr * 54 + cg * 183 + cb * 19) >> 8;
+        a[i] = (uint32_t)vivid(cr, l) << 16 | (uint32_t)vivid(cg, l) << 8 | (uint32_t)vivid(cb, l);
+    }
+    if (r > w / 2) r = w / 2;
+    if (r > h / 2) r = h / 2;
+    const uint8_t *lut = r > 0 ? cov_for(r) : NULL;
+    for (int py = by < cy0 ? cy0 : by; py < ey && py < cy1; py++) {
+        int ry = py - y, j = ry < r ? ry : ry >= h - r ? h - 1 - ry : -1;
+        int v = (py - by) * 256 / MAT_SCALE, vi = v >> 8;
+        uint32_t *d = s_backbuf + (size_t)py * SCR_W;
+        for (int px = bx < cx0 ? cx0 : bx; px < ex && px < cx1; px++) {
+            int rx = px - x, k = rx < r ? rx : rx >= w - r ? w - 1 - rx : -1;
+            uint32_t cov = lut && j >= 0 && k >= 0 ? lut[j * r + k] : 255;
+            if (!cov) continue;
+            int u = (px - bx) * 256 / MAT_SCALE, ui = u >> 8;
+            const uint32_t *p = a + vi * sw + ui;
+            uint32_t c = mix(mix(p[0], p[1], u & 255), mix(p[sw], p[sw + 1], u & 255), v & 255);
+            uint32_t seed = (uint32_t)px * 374761393u + (uint32_t)py * 668265263u;
+            seed = (seed ^ (seed >> 13)) * 1274126177u;
+            int grain = (int)((seed ^ (seed >> 16)) >> 30) - 2;
+            int cr = (int)((c >> 16) & 255) + grain, cg = (int)((c >> 8) & 255) + grain, cb = (int)(c & 255) + grain;
+            cr = cr < 0 ? 0 : cr > 255 ? 255 : cr;
+            cg = cg < 0 ? 0 : cg > 255 ? 255 : cg;
+            cb = cb < 0 ? 0 : cb > 255 ? 255 : cb;
+            uint32_t alpha = eff_alpha(cov);
+            if (alpha) d[px] = blend_rgb(d[px], (uint32_t)cr << 16 | (uint32_t)cg << 8 | (uint32_t)cb, alpha);
+        }
+    }
+    free(a);
 }
 
 void bb_rrect_ring(int x, int y, int w, int h, int r, uint32_t argb)
@@ -688,7 +792,8 @@ void draw_window_t(const window_t *w, int focused)
     int fw = w->w, fh = w->h + TITLEBAR_H;
     if (fw <= 0 || w->h <= 0) return;
     if (!clip_hit(fx - SHADOW_WIN, fy - SHADOW_WIN, fw + SHADOW_WIN * 2, fh + SHADOW_WIN * 2 + 12)) return;
-    bb_shadow(fx, fy, fw, fh, WIN_R, SHADOW_WIN, focused ? 9 : 6, focused ? 170 : 105);
+    bb_shadow(fx, fy, fw, fh, WIN_R, SHADOW_WIN, focused ? 9 : 6, focused ? 125 : 70);
+    bb_shadow(fx, fy, fw, fh, WIN_R, 4, 2, focused ? 80 : 45);
     uint32_t under_l[WIN_R * WIN_R], under_r[WIN_R * WIN_R];
     int by = fy + TITLEBAR_H + w->h - WIN_R;
     for (int j = 0; j < WIN_R; j++)
@@ -754,8 +859,9 @@ void dash_panel(int x, int y, int w, int h)
 {
     bb_shadow(x, y, w, h, DASH_R, 14, 6, 120);
     bb_rrect_backdrop(x, y, w, h, DASH_R);
-    bb_rrect_a(x, y, w, h, DASH_R, 0x96000000u | C_PANEL, ROUND_ALL);
-    bb_rrect_ring(x, y, w, h, DASH_R, 0x26FFFFFFu);
+    bb_rrect_a(x, y, w, h, DASH_R, 0x80000000u | C_PANEL, ROUND_ALL);
+    bb_rrect_ring(x, y, w, h, DASH_R, 0x1CFFFFFFu);
+    bb_rect_a(x + DASH_R, y, w - DASH_R * 2, 1, 0x24FFFFFFu);
 }
 
 static int running_for_app(int app)
@@ -969,8 +1075,10 @@ static void compose_rect(const rect_t *r)
     draw_set_alpha(255);
     menu_draw();
     draw_set_alpha(255);
-    draw_dash();
+    if (!fs_active())
+        draw_dash();
     shell_draw();
+    panels_draw();
     draw_set_alpha(255);
     ctx_draw();
     dirty_mark(r->x, r->y, r->w, r->h);
@@ -981,6 +1089,16 @@ void compose_pending(void)
 {
     rect_t list[MAX_DMG];
     int n = dmg_n;
+    for (int pass = 0; pass < 2; pass++)
+        for (int m = 0; m < MAT_SLOTS; m++)
+            for (int i = 0; i < dmg_n && mats[m].w; i++)
+                if (mats[m].x < dmg[i].x + dmg[i].w && mats[m].x + mats[m].w > dmg[i].x &&
+                    mats[m].y < dmg[i].y + dmg[i].h && mats[m].y + mats[m].h > dmg[i].y)
+                {
+                    damage_rect(mats[m].x, mats[m].y, mats[m].w, mats[m].h);
+                    break;
+                }
+    n = dmg_n;
     memcpy(list, dmg, sizeof(rect_t) * (size_t)n);
     dmg_n = 0;
     for (int i = 0; i < n; i++) compose_rect(&list[i]);

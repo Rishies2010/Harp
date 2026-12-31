@@ -576,7 +576,7 @@ void menu_draw(void)
     draw_set_alpha((uint32_t)(a * 255.0f));
     bb_shadow(L.px, L.py, L.pw, L.ph, MN_R, 30, 12, 150);
     bb_rrect_backdrop(L.px, L.py, L.pw, L.ph, MN_R);
-    bb_rrect_a(L.px, L.py, L.pw, L.ph, MN_R, 0xA6101216u, ROUND_ALL);
+    bb_rrect_a(L.px, L.py, L.pw, L.ph, MN_R, 0xC4161719u, ROUND_ALL);
     bb_rrect_ring(L.px, L.py, L.pw, L.ph, MN_R, 0x2EFFFFFFu);
     bb_rect_a(L.px + L.lw, L.py + MN_PAD, 1, L.ph - MN_PAD * 2, 0x22FFFFFFu);
     bb_text_at(L.gx + 6, text_baseline(L.py + MN_PAD, 22, 15), 15, 0xF2F4F6, heading());
