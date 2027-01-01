@@ -56,6 +56,7 @@ extern int dirty_full;
 
 #define BLUR_SCALE 4
 
+void draw_set_opaque(int opaque);
 void draw_init(uint32_t *backbuf, uint32_t *bgbuf, uint32_t *bgblur, font_face_t *font);
 void dirty_mark(int x, int y, int w, int h);
 void dirty_all(void);

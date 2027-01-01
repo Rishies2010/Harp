@@ -90,6 +90,32 @@ void dirty_all(void) { dirty_full = 1; }
 
 const uint32_t *draw_wallpaper(void) { return s_bgbuf; }
 
+#define MAT_SCALE 4
+#define MAT_RADIUS 3
+#define MAT_SLOTS 24
+
+static struct { int x, y, w, h; } mats[MAT_SLOTS];
+static int mat_next;
+
+static void mat_note(int x, int y, int w, int h)
+{
+    for (int i = 0; i < MAT_SLOTS; i++)
+        if (mats[i].x == x && mats[i].y == y && mats[i].w == w && mats[i].h == h) return;
+    mats[mat_next].x = x;
+    mats[mat_next].y = y;
+    mats[mat_next].w = w;
+    mats[mat_next].h = h;
+    mat_next = (mat_next + 1) % MAT_SLOTS;
+}
+
+static int s_opaque;
+
+void draw_set_opaque(int opaque)
+{
+    s_opaque = opaque;
+    memset(mats, 0, sizeof(mats));
+}
+
 void draw_init(uint32_t *backbuf, uint32_t *bgbuf, uint32_t *bgblur, font_face_t *font)
 {
     s_backbuf = backbuf;
@@ -257,24 +283,6 @@ void bb_rrect_a(int x, int y, int w, int h, int r, uint32_t argb, round_corners_
     rrect_core(x, y, w, h, r, argb & 0xFFFFFFu, argb >> 24, corners, 0);
 }
 
-#define MAT_SCALE 4
-#define MAT_RADIUS 3
-#define MAT_SLOTS 24
-
-static struct { int x, y, w, h; } mats[MAT_SLOTS];
-static int mat_next;
-
-static void mat_note(int x, int y, int w, int h)
-{
-    for (int i = 0; i < MAT_SLOTS; i++)
-        if (mats[i].x == x && mats[i].y == y && mats[i].w == w && mats[i].h == h) return;
-    mats[mat_next].x = x;
-    mats[mat_next].y = y;
-    mats[mat_next].w = w;
-    mats[mat_next].h = h;
-    mat_next = (mat_next + 1) % MAT_SLOTS;
-}
-
 static void box_pass(uint32_t *dst, const uint32_t *src, int len, int lines, int step, int stride)
 {
     for (int l = 0; l < lines; l++) {
@@ -312,6 +320,10 @@ static int vivid(int c, int luma)
 void bb_rrect_backdrop(int x, int y, int w, int h, int r)
 {
     if (w < MAT_SCALE || h < MAT_SCALE || !clip_hit(x, y, w, h)) return;
+    if (s_opaque) {
+        bb_rrect_a(x, y, w, h, r, 0xFF1C1E24u, ROUND_ALL);
+        return;
+    }
     mat_note(x, y, w, h);
     int bx = x < 0 ? 0 : x, by = y < 0 ? 0 : y;
     int ex = x + w > (int)SCR_W ? (int)SCR_W : x + w, ey = y + h > (int)SCR_H ? (int)SCR_H : y + h;

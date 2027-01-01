@@ -78,6 +78,7 @@ static uint32_t *bgblur = NULL;
 static fb_info_t fb;
 static socket_file_t *ev_sock = NULL;
 static char bg_path[512];
+static char cfg_font[256];
 static char bg_cfg_path[560];
 static char drive_root[512];
 static char launcher_cfg_path[560];
@@ -1364,8 +1365,55 @@ static void bake_bgblur(void)
     bgblur = a;
 }
 
+static void resolve_font(char *out, size_t size, const char *name)
+{
+    if (strchr(name, '/'))
+        snprintf(out, size, "%s", name);
+    else
+        snprintf(out, size, "%s/lib/fonts/%s", drive_root, name);
+}
+
+static int read_appearance(char *font, size_t size)
+{
+    char path[640], line[320];
+    int blur = 1;
+    font[0] = '\0';
+    snprintf(path, sizeof(path), "%s/lib/harp/appearance.cfg", drive_root);
+    FILE *fp = fopen(path, "r");
+    if (!fp)
+        return blur;
+    while (fgets(line, sizeof(line), fp))
+    {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!strncmp(line, "font=", 5))
+            snprintf(font, size, "%s", line + 5);
+        else if (!strncmp(line, "blur=", 5))
+            blur = atoi(line + 5) != 0;
+    }
+    fclose(fp);
+    return blur;
+}
+
+static void apply_appearance(void)
+{
+    char name[256], path[640];
+    draw_set_opaque(!read_appearance(name, sizeof(name)));
+    if (!strcmp(name, cfg_font))
+        return;
+    snprintf(cfg_font, sizeof(cfg_font), "%s", name);
+    resolve_font(path, sizeof(path), name[0] ? name : "default.ttf");
+    font_face_t *font = font_load(path);
+    if (!font)
+        return;
+    font_free(s_font);
+    s_font = font;
+    font_prime_ascii(s_font, 11);
+    font_prime_ascii(s_font, 16);
+}
+
 static void reload_wallpaper(void)
 {
+    apply_appearance();
     load_bg_path();
     if (bgbuf)
     {
@@ -1794,10 +1842,18 @@ int main(int argc, char *argv[])
     }
     int unlocked = greet_fd < 0 && getenv("HARP_UNLOCKED");
     unsetenv("HARP_UNLOCKED");
-    if (argc > 2)
+    const char *font_arg = NULL, *bg_arg = NULL;
+    for (int i = 1; i < argc; i++)
     {
-        printf("Invalid number of arguments passed.\n1 || 2 args expected.");
-        return 1;
+        if ((!strcmp(argv[i], "--font") || !strcmp(argv[i], "-f")) && i + 1 < argc)
+            font_arg = argv[++i];
+        else if (argv[i][0] != '-' && !bg_arg)
+            bg_arg = argv[i];
+        else
+        {
+            fprintf(stderr, "usage: harp [--font|-f <name|path>] [wallpaper]\n");
+            return 1;
+        }
     }
     get_drive_root_from_cwd();
     build_font_path();
@@ -1813,9 +1869,9 @@ int main(int argc, char *argv[])
         load_launcher_cfg();
         pins(0);
         desktop_scan(drive_root);
-        if (argc == 2)
+        if (bg_arg)
         {
-            strncpy(bg_path, argv[1], sizeof(bg_path) - 1);
+            strncpy(bg_path, bg_arg, sizeof(bg_path) - 1);
             bg_path[sizeof(bg_path) - 1] = '\0';
             save_bg_path(bg_path);
         }
@@ -1854,6 +1910,13 @@ int main(int argc, char *argv[])
     bake_bgbuf();
     bake_bgblur();
 
+    if (greet_fd < 0)
+    {
+        int blur = read_appearance(cfg_font, sizeof(cfg_font));
+        draw_set_opaque(!blur);
+        if (font_arg || cfg_font[0])
+            resolve_font(font_path, sizeof(font_path), font_arg ? font_arg : cfg_font);
+    }
     s_font = font_load(font_path);
     if (!s_font && strcmp(font_path, "/lib/fonts/default.ttf") != 0)
         s_font = font_load("/lib/fonts/default.ttf");
