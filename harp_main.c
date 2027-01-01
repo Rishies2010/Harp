@@ -79,7 +79,6 @@ static fb_info_t fb;
 static socket_file_t *ev_sock = NULL;
 static char bg_path[512];
 static char cfg_font[256];
-static char bg_cfg_path[560];
 static char drive_root[512];
 static char launcher_cfg_path[560];
 static char font_path[560];
@@ -234,23 +233,30 @@ static void get_drive_root_from_cwd(void)
     drive_root[len] = '\0';
 }
 
+static const char *user_cfg(const char *user, const char *sys, int write)
+{
+    static char path[640];
+    const char *home = getenv("HOME");
+    if (home && home[0])
+    {
+        snprintf(path, sizeof(path), "%s/.harp-%s", home, user);
+        if (write || !access(path, R_OK))
+            return path;
+    }
+    snprintf(path, sizeof(path), "%s/lib/harp/%s", drive_root, sys);
+    return path;
+}
+
 static void build_font_path(void)
 {
     snprintf(font_path, sizeof(font_path), "%s/lib/fonts/default.ttf", drive_root);
-}
-
-static void build_bg_cfg_path(void)
-{
-    snprintf(bg_cfg_path, sizeof(bg_cfg_path), "%s/lib/harp/wallpaper.cfg", drive_root);
 }
 
 static int sfx_enabled = 1;
 
 static void load_sound_cfg(void)
 {
-    char path[640];
-    snprintf(path, sizeof(path), "%s/lib/harp/sound.cfg", drive_root);
-    FILE *fp = fopen(path, "r");
+    FILE *fp = fopen(user_cfg("sound.cfg", "sound.cfg", 0), "r");
     if (!fp)
         return;
     char line[64];
@@ -276,9 +282,7 @@ static void load_sound_cfg(void)
 
 static void refresh_sfx_enabled(void)
 {
-    char path[640];
-    snprintf(path, sizeof(path), "%s/lib/harp/sound.cfg", drive_root);
-    FILE *fp = fopen(path, "r");
+    FILE *fp = fopen(user_cfg("sound.cfg", "sound.cfg", 0), "r");
     if (!fp)
         return;
     char line[64];
@@ -308,7 +312,7 @@ static void load_bg_path(void)
 {
     snprintf(bg_path, sizeof(bg_path), "%s/lib/harp/bg1.jpg", drive_root);
 
-    FILE *fp = fopen(bg_cfg_path, "r");
+    FILE *fp = fopen(user_cfg("wallpaper.cfg", "wallpaper.cfg", 0), "r");
     if (!fp)
         return;
 
@@ -334,7 +338,7 @@ static void save_bg_path(const char *path)
     mkdir(lib_dir, 0755);
     mkdir(harp_dir, 0755);
 
-    FILE *fp = fopen(bg_cfg_path, "w");
+    FILE *fp = fopen(user_cfg("wallpaper.cfg", "wallpaper.cfg", 1), "w");
     if (!fp)
         return;
     fprintf(fp, "%s\n", path);
@@ -1240,7 +1244,7 @@ static void load_launcher_cfg(void)
 #ifdef HARP_BUILD_LINUX
     FILE *fp = harp_x_apps();
 #else
-    FILE *fp = fopen(launcher_cfg_path, "r");
+    FILE *fp = fopen(user_cfg("dock.cfg", "harp.cfg", 0), "r");
 #endif
     if (!fp)
         return;
@@ -1375,11 +1379,10 @@ static void resolve_font(char *out, size_t size, const char *name)
 
 static int read_appearance(char *font, size_t size)
 {
-    char path[640], line[320];
+    char line[320];
     int blur = 1;
     font[0] = '\0';
-    snprintf(path, sizeof(path), "%s/lib/harp/appearance.cfg", drive_root);
-    FILE *fp = fopen(path, "r");
+    FILE *fp = fopen(user_cfg("appearance.cfg", "appearance.cfg", 0), "r");
     if (!fp)
         return blur;
     while (fgets(line, sizeof(line), fp))
@@ -1768,9 +1771,8 @@ static void dock_rebuild(void)
 
 static void pins(int save)
 {
-    char path[600], line[160];
-    snprintf(path, sizeof(path), "%s/lib/harp/pins.cfg", drive_root);
-    FILE *fp = fopen(path, save ? "w" : "r");
+    char line[160];
+    FILE *fp = fopen(user_cfg("pins.cfg", "pins.cfg", save), save ? "w" : "r");
     if (!fp)
         return;
     if (save)
@@ -1864,7 +1866,6 @@ int main(int argc, char *argv[])
     else
     {
         build_screenshot_dir();
-        build_bg_cfg_path();
         ensure_launcher_cfg();
         load_launcher_cfg();
         pins(0);
