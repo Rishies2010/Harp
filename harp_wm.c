@@ -187,9 +187,9 @@ void clamp_window(window_t *w)
 {
     if (w->w <= 0 || w->h <= 0 || w->full) return;
     int limit_y = dash_area_top() - (w->h + TITLEBAR_H);
-    if (limit_y < 0) limit_y = 0;
+    if (limit_y < TOPBAR_H) limit_y = TOPBAR_H;
     if (w->y > limit_y) w->y = limit_y;
-    if (w->y < 0) w->y = 0;
+    if (w->y < TOPBAR_H) w->y = TOPBAR_H;
     if (w->x + w->w < 8) w->x = 8 - w->w;
     if (w->x > (int)SCR_W - 8) w->x = (int)SCR_W - 8;
 }
@@ -379,9 +379,9 @@ int dash_area_top(void)
 
 int clock_dash_layout(int *x, int *y, int *w)
 {
-    if (x) *x = DASH_MARGIN;
-    if (y) *y = dash_area_top();
-    if (w) *w = LEFT_W;
+    if (x) *x = ((int)SCR_W - CLOCK_W) / 2;
+    if (y) *y = 0;
+    if (w) *w = CLOCK_W;
     return 1;
 }
 
@@ -395,10 +395,9 @@ int screenshot_dash_layout(int *x, int *y, int *w)
 
 int start_dash_layout(int *x, int *y, int *w)
 {
-    int width = LAUNCH_PAD * 2 + LAUNCH_ICON;
-    if (x) *x = (int)SCR_W - DASH_MARGIN - width;
-    if (y) *y = dash_area_top();
-    if (w) *w = width;
+    if (x) *x = 0;
+    if (y) *y = 0;
+    if (w) *w = ACT_W;
     return 1;
 }
 
@@ -413,7 +412,7 @@ static int dock_extra(void)
     int n = 0;
     for (int i = 0; i < MAX_WINDOWS; i++)
         if (windows[i].active && !win_pinned(i)) n++;
-    int room = ((int)SCR_W - 2 * (DASH_MARGIN + LEFT_W + DASH_GAP) - shell_tray_width() * 2) / (LAUNCH_ICON + LAUNCH_GAP) - dock_count;
+    int room = ((int)SCR_W - 2 * DASH_MARGIN - 2 * LAUNCH_PAD - DASH_PAD) / (LAUNCH_ICON + LAUNCH_GAP) - dock_count;
     if (n > room) n = room;
     return n > 0 ? n : 0;
 }
@@ -490,9 +489,7 @@ int start_btn_at(int x, int y)
 {
     if (fs_active())
         return -1;
-    int px = 0, py = 0, pw = 0;
-    start_dash_layout(&px, &py, &pw);
-    return (x >= px && x < px + pw && y >= py - 6 && y < py + DASH_H) ? 0 : -1;
+    return (x >= 0 && x < ACT_W && y >= 0 && y < TOPBAR_H) ? 0 : -1;
 }
 
 static int ctl_hit(int idx, int x, int y, int slot)

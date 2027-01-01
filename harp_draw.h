@@ -96,6 +96,7 @@ void img_blit_mask(const img_t *im, int x, int y, int size, uint32_t rgb, uint32
 void dash_panel(int x, int y, int w, int h);
 void draw_zicon(const char *name, int x, int y, int size, uint32_t rgb, uint32_t alpha);
 
+extern uint32_t harp_accent;
 void ctl_hover_set(int idx);
 void draw_window_t(const window_t *w, int focused);
 void draw_dash(void);

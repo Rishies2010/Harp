@@ -102,7 +102,7 @@ static void overlays(void)
         shell_card(x, y, 240, 48);
         draw_zicon("volume", x + 16, y + 15, 18, 0xFFFFFF, 255);
         bb_rrect_a(x + 46, y + 21, 176, 6, 3, 0x30FFFFFFu, ROUND_ALL);
-        bb_rrect_a(x + 46, y + 21, 6 + 170 * level / 100, 6, 3, 0xFF0A84FFu, ROUND_ALL);
+        bb_rrect_a(x + 46, y + 21, 6 + 170 * level / 100, 6, 3, (0xFF000000u | harp_accent), ROUND_ALL);
     }
     if (!sheet)
         return;
@@ -170,9 +170,7 @@ static void switcher_draw(void)
 
 static int tray_x(void)
 {
-    int x = 0;
-    start_dash_layout(&x, NULL, NULL);
-    return x - DASH_GAP - shell_tray_width();
+    return (int)SCR_W - shell_tray_width() - 4;
 }
 
 int shell_tray_width(void)
@@ -182,7 +180,7 @@ int shell_tray_width(void)
 
 static void toast_area(void)
 {
-    damage_rect((int)SCR_W - TOAST_W - 60, 0, TOAST_W + 60, TOASTS * (TOAST_H + 8) + 50);
+    damage_rect((int)SCR_W - TOAST_W - 60, 0, TOAST_W + 60, TOASTS * (TOAST_H + 8) + TOPBAR_H + 50);
 }
 
 static int panel_height(void)
@@ -196,16 +194,17 @@ static void panel_box(int *x, int *y, int *w, int *h)
     *w = TOAST_W;
     *h = panel_height();
     *x = tray_x() + shell_tray_width() - TOAST_W;
-    *y = dash_area_top() - *h - 10;
+    *y = TOPBAR_H + 8;
 }
 
 static void panel_area(void)
 {
-    damage_rect((int)SCR_W - TOAST_W - 160, dash_area_top() - 44 - SHOWN * ROW - 60, TOAST_W + 160, 44 + SHOWN * ROW + 80);
+    damage_rect((int)SCR_W - TOAST_W - 160, 0, TOAST_W + 160, TOPBAR_H + 44 + SHOWN * ROW + 80);
 }
 
 static void tray_area(void)
 {
+    damage_rect(0, 0, (int)SCR_W, TOPBAR_H);
     damage_rect(0, dash_area_top() - 14, (int)SCR_W, (int)SCR_H - dash_area_top() + 14);
 }
 
@@ -270,7 +269,7 @@ int shell_tray_cell(uint32_t pid, int *x, int *y)
         if (trays[i].pid == pid)
         {
             *x = tray_x() + 14 + i * CELL;
-            *y = dash_area_top() + (DASH_H - 18) / 2;
+            *y = (TOPBAR_H - 18) / 2;
             return 1;
         }
     return 0;
@@ -283,7 +282,7 @@ int shell_rect(int i, int *x, int *y, int *w, int *h)
         int n = 0;
         for (int k = 0; k < count && n < TOASTS; k++)
             n += notes[k].live;
-        *x = (int)SCR_W - TOAST_W - 16, *y = 16, *w = TOAST_W, *h = n * (TOAST_H + 8);
+        *x = (int)SCR_W - TOAST_W - 16, *y = TOPBAR_H + 12, *w = TOAST_W, *h = n * (TOAST_H + 8);
         return n > 0;
     }
     panel_box(x, y, w, h);
@@ -303,7 +302,7 @@ int shell_click(int px, int py, uint32_t *pid)
     {
         if (!notes[i].live)
             continue;
-        if (inside(px, py, (int)SCR_W - TOAST_W - 16, 16 + n++ * (TOAST_H + 8), TOAST_W, TOAST_H))
+        if (inside(px, py, (int)SCR_W - TOAST_W - 16, TOPBAR_H + 12 + n++ * (TOAST_H + 8), TOAST_W, TOAST_H))
         {
             notes[i].live = 0;
             *pid = notes[i].pid;
@@ -312,7 +311,7 @@ int shell_click(int px, int py, uint32_t *pid)
         }
     }
     int tx = tray_x(), tw = shell_tray_width();
-    if (!fs_active() && inside(px, py, tx, dash_area_top(), tw, DASH_H))
+    if (!fs_active() && inside(px, py, tx, 0, tw, TOPBAR_H))
     {
         int cell = (px - tx - 8) / CELL;
         if (cell >= 0 && cell < tray_count)
@@ -398,9 +397,7 @@ static void note_text(const note_t *n, int x, int y, int w)
 
 static void pill_draw(void)
 {
-    int x = tray_x(), y = dash_area_top(), w = shell_tray_width();
-    dash_panel(x, y, w, DASH_H);
-    int cx = x + 8, cy = y + (DASH_H - 18) / 2;
+    int cx = tray_x() + 8, cy = (TOPBAR_H - 18) / 2;
     for (int i = 0; i < tray_count; i++, cx += CELL)
         draw_zicon(trays[i].icon, cx + 6, cy, 18, trays[i].rgb, 255);
     draw_zicon("network", cx + 6, cy, 18, power.flags & ZEN_POWER_NET ? 0xFFFFFF : 0x6E747C, 255);
@@ -434,7 +431,7 @@ void shell_draw(void)
         if (!notes[i].live)
             continue;
         float in = ease_out_cubic(anim_clamp01((float)(anim_now() - notes[i].born) / 280.0f));
-        int tx = (int)SCR_W - TOAST_W - 16 + (int)((1.0f - in) * 40.0f), ty = 16 + n++ * (TOAST_H + 8);
+        int tx = (int)SCR_W - TOAST_W - 16 + (int)((1.0f - in) * 40.0f), ty = TOPBAR_H + 12 + n++ * (TOAST_H + 8);
         draw_set_alpha((uint32_t)(in * 255.0f));
         shell_card(tx, ty, TOAST_W, TOAST_H);
         note_text(&notes[i], tx + 16, ty + 13, TOAST_W - 32);
@@ -448,7 +445,7 @@ void shell_draw(void)
     panel_box(&px, &py, &pw, &ph);
     shell_card(px, py, pw, ph);
     bb_text_at(px + 16, text_baseline(py + 10, 24, 15), 15, 0xF2F4F6, "Notifications");
-    bb_text_at(px + pw - 76, text_baseline(py + 10, 24, 12), 12, 0x0A84FF, "Clear All");
+    bb_text_at(px + pw - 76, text_baseline(py + 10, 24, 12), 12, harp_accent, "Clear All");
     bb_text_at(px + pw - 130, text_baseline(py + 10, 24, 12), 12, quiet ? 0xFF9F0A : 0x6E747C, quiet ? "DND on" : "DND off");
     if (!count)
         bb_text_at(px + 16, text_baseline(py + 44, ROW, 13), 13, 0x9AA0A8, "A very deserted place.");

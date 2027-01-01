@@ -259,8 +259,8 @@ static void maximize(int i, int on)
     if (on)
     {
         c->rx = w->x, c->ry = w->y, c->rw = w->w, c->rh = w->h;
-        w->x = w->y = 0;
-        resize(i, sw, dash_area_top() - TITLEBAR_H);
+        w->x = 0, w->y = TOPBAR_H;
+        resize(i, sw, dash_area_top() - TITLEBAR_H - TOPBAR_H);
     }
     else
     {

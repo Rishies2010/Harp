@@ -53,6 +53,7 @@
 #include "harp_wm.h"
 #include "libfont.h"
 #include "harp_draw.h"
+#include "harp_glass.h"
 #include "harp_input.h"
 #include "harp_anim.h"
 #include "harp_menu.h"
@@ -1252,6 +1253,7 @@ static void request_full_redraw(void)
 
 static void damage_dash_row(void)
 {
+    damage_rect(0, 0, (int)SCR_W, TOPBAR_H);
     damage_rect(0, dash_area_top() - 24, (int)SCR_W, DASH_H + DASH_MARGIN + 32);
 }
 
@@ -1277,6 +1279,7 @@ static int read_appearance(char *font, size_t size)
     char line[320];
     int blur = 1;
     font[0] = '\0';
+    harp_accent = 0x3584E4;
     FILE *fp = fopen(user_cfg("appearance.cfg", "appearance.cfg", 0), "r");
     if (!fp)
         return blur;
@@ -1287,6 +1290,8 @@ static int read_appearance(char *font, size_t size)
             snprintf(font, size, "%s", line + 5);
         else if (!strncmp(line, "blur=", 5))
             blur = atoi(line + 5) != 0;
+        else if (!strncmp(line, "accent=", 7))
+            harp_accent = (uint32_t)strtoul(line + 7, NULL, 16) & 0xFFFFFF;
     }
     fclose(fp);
     return blur;
@@ -1295,7 +1300,10 @@ static int read_appearance(char *font, size_t size)
 static void apply_appearance(void)
 {
     char name[256], path[640];
-    draw_set_opaque(!read_appearance(name, sizeof(name)));
+    int blur = read_appearance(name, sizeof(name));
+    draw_set_opaque(!blur);
+    if (!blur)
+        glass_release();
     if (!strcmp(name, cfg_font))
         return;
     snprintf(cfg_font, sizeof(cfg_font), "%s", name);
@@ -1507,8 +1515,8 @@ static void snap_window(int idx, int code)
         if (!snaps[idx].on)
             snaps[idx] = (__typeof__(snaps[0])){1, w->x, w->y, w->w, w->h};
         w->x = code == KEY_RIGHT ? (int)SCR_W / 2 : 0;
-        w->y = 0;
-        resize_to(w, code == KEY_UP ? (int)SCR_W : (int)SCR_W / 2, dash_area_top() - TITLEBAR_H);
+        w->y = TOPBAR_H;
+        resize_to(w, code == KEY_UP ? (int)SCR_W : (int)SCR_W / 2, dash_area_top() - TITLEBAR_H - TOPBAR_H);
     }
     damage_all();
 }
@@ -2020,7 +2028,7 @@ int main(int argc, char *argv[])
         else if ((btn & 4) && !(prev_btn & 4) && !menu_is_visible())
         {
             int x = (int)mx, y = (int)my;
-            int desktop = win_at(x, y) < 0 && y < dash_area_top() && screenshot_btn_at(x, y) < 0 &&
+            int desktop = win_at(x, y) < 0 && y >= TOPBAR_H && y < dash_area_top() && screenshot_btn_at(x, y) < 0 &&
                           start_btn_at(x, y) < 0 && launcher_btn_at(x, y) < 0 && dash_btn_at(x, y) < 0;
             if (desktop)
             {
@@ -2040,7 +2048,7 @@ int main(int argc, char *argv[])
                 consumed = 1;
                 ctx_swallow = 1;
             }
-            else if (!ctx_is_open() && !menu_is_visible() && !fs_active() && (int)mx < 110 && (int)my >= dash_area_top())
+            else if (!ctx_is_open() && !menu_is_visible() && !fs_active() && (int)mx >= ((int)SCR_W - CLOCK_W) / 2 && (int)mx < ((int)SCR_W + CLOCK_W) / 2 && (int)my < TOPBAR_H)
             {
                 cal_toggle();
                 consumed = 1;
@@ -2166,7 +2174,7 @@ int main(int argc, char *argv[])
                         damage_all();
                     }
                 }
-                else if (clicked < 0 && desktop_click((int)mx, (int)my))
+                else if (clicked < 0 && (int)my >= TOPBAR_H && desktop_click((int)mx, (int)my))
                 {
                 }
                 else if (clicked >= 0)
@@ -2230,8 +2238,8 @@ int main(int argc, char *argv[])
             int limit_y = dash_area_top() - TITLEBAR_H;
             int nx = drag_base_x + ((int)mx - drag_start_x);
             int ny = drag_base_y + ((int)my - drag_start_y);
-            if (ny < 0)
-                ny = 0;
+            if (ny < TOPBAR_H)
+                ny = TOPBAR_H;
             if (ny > limit_y)
                 ny = limit_y;
             if (snaps[drag_win].on)

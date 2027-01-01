@@ -141,8 +141,8 @@ static int cal_box(int *x, int *y, int *w, int *h)
 {
     *w = CAL_W;
     *h = CAL_H;
-    *x = DASH_PAD;
-    *y = dash_area_top() - CAL_H - 10;
+    *x = ((int)SCR_W - CAL_W) / 2;
+    *y = TOPBAR_H + 8;
     return cal_shown;
 }
 
@@ -202,8 +202,8 @@ static void draw_calendar(int x, int y)
     char title[48];
     snprintf(title, sizeof(title), "%s %d", months[first.tm_mon], first.tm_year + 1900);
     centered(x + CAL_W / 2, y + 14, 15, 0xF2F4F6, title);
-    centered(x + 30, y + 14, 16, 0x0A84FF, "<");
-    centered(x + CAL_W - 30, y + 14, 16, 0x0A84FF, ">");
+    centered(x + 30, y + 14, 16, harp_accent, "<");
+    centered(x + CAL_W - 30, y + 14, 16, harp_accent, ">");
     for (int i = 0; i < 7; i++)
         centered(x + 24 + i * 42, y + 48, 12, 0x6E747C, days[i]);
     for (int d = 1; d <= next.tm_mday; d++)
@@ -212,7 +212,7 @@ static void draw_calendar(int x, int y)
         char num[4];
         snprintf(num, sizeof(num), "%d", d);
         if (!cal_shift && d == today.tm_mday)
-            bb_circle_a((float)cx, (float)cy + 12, 14.0f, 0xFF0A84FFu);
+            bb_circle_a((float)cx, (float)cy + 12, 14.0f, (0xFF000000u | harp_accent));
         centered(cx, cy, 13, 0xF2F4F6, num);
     }
 }
@@ -233,7 +233,7 @@ static void draw_clips(int x, int y, int w, int h)
                 *p = ' ';
         fit_text(line, sizeof(line), flat, w - 70, 13);
         bb_rect_a(x + 18, y + 46 + i * CLIP_ROW, w - 36, 1, 0x1EFFFFFFu);
-        bb_text_at(x + 18, text_baseline(y + 46 + i * CLIP_ROW, CLIP_ROW, 12), 12, 0x0A84FF, num);
+        bb_text_at(x + 18, text_baseline(y + 46 + i * CLIP_ROW, CLIP_ROW, 12), 12, harp_accent, num);
         bb_text_at(x + 44, text_baseline(y + 46 + i * CLIP_ROW, CLIP_ROW, 13), 13, 0xF2F4F6, line);
     }
 }
@@ -244,8 +244,8 @@ void panels_draw(void)
     if (zone)
     {
         int zw = zone == 3 ? (int)SCR_W : (int)SCR_W / 2;
-        bb_rrect_a(zone == 2 ? zw + 8 : 8, 8, zw - 16, dash_area_top() - 16, 14, 0x300A84FFu, ROUND_ALL);
-        bb_rrect_ring(zone == 2 ? zw + 8 : 8, 8, zw - 16, dash_area_top() - 16, 14, 0x900A84FFu);
+        bb_rrect_a(zone == 2 ? zw + 8 : 8, TOPBAR_H + 8, zw - 16, dash_area_top() - TOPBAR_H - 16, 14, (0x30000000u | harp_accent), ROUND_ALL);
+        bb_rrect_ring(zone == 2 ? zw + 8 : 8, TOPBAR_H + 8, zw - 16, dash_area_top() - TOPBAR_H - 16, 14, (0x90000000u | harp_accent));
     }
     if (cal_box(&x, &y, &w, &h))
         draw_calendar(x, y);
@@ -276,7 +276,7 @@ void magnet(int idx, int *x, int *y)
     int sx = *x, sy = *y;
     pull(&bx, &sx, 0);
     pull(&bx, &sx, (int)SCR_W - w);
-    pull(&by, &sy, 0);
+    pull(&by, &sy, TOPBAR_H);
     pull(&by, &sy, dash_area_top() - h);
     for (int i = 0; i < MAX_WINDOWS; i++)
     {

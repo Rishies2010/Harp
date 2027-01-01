@@ -42,6 +42,9 @@
 #define MAX_LAUNCH_APPS 48
 #endif
 #define TITLEBAR_H  28
+#define TOPBAR_H    28
+#define ACT_W       96
+#define CLOCK_W    160
 #define WIN_R        10
 
 typedef struct {

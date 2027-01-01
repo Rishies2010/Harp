@@ -133,7 +133,7 @@ void ctx_draw(void)
     draw_set_alpha(255);
     bb_shadow(ox, oy, CTX_W, height, RADIUS, 22, 8, 130);
     bb_rrect_backdrop(ox, oy, CTX_W, height, RADIUS);
-    bb_rrect_a(ox, oy, CTX_W, height, RADIUS, 0xC41C1E24u, ROUND_ALL);
+    bb_rrect_a(ox, oy, CTX_W, height, RADIUS, 0xA82A2A2Eu, ROUND_ALL);
     bb_rrect_ring(ox, oy, CTX_W, height, RADIUS, 0x2EFFFFFFu);
     for (int i = 0; i < row_count; i++)
     {
@@ -145,7 +145,7 @@ void ctx_draw(void)
         }
         int danger = rows[i].action == CTX_DELETE;
         if (i == hover)
-            bb_rrect_a(ox + PAD, y, CTX_W - PAD * 2, ROW_H, 6, danger ? 0xFFE5484Du : 0xFF0A84FFu, ROUND_ALL);
+            bb_rrect_a(ox + PAD, y, CTX_W - PAD * 2, ROW_H, 6, danger ? 0xFFE5484Du : (0xFF000000u | harp_accent), ROUND_ALL);
         uint32_t color = i != hover && danger ? 0xFF6B70u : 0xF2F4F6u;
         bb_text_at(ox + PAD + 10, text_baseline(y, ROW_H, FONT), FONT, color,
                    danger && armed ? "Click Again to Delete" : rows[i].label);

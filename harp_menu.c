@@ -145,7 +145,7 @@ static void build_layout(layout_t *L, int yoff)
     L->pw = w;
     L->ph = h;
     L->px = ((int)SCR_W - w) / 2;
-    L->py = bottom - h + yoff;
+    L->py = TOPBAR_H + (bottom - TOPBAR_H - h) / 2 + yoff;
     L->lw = w * 60 / 100;
     L->gx = L->px + MN_PAD;
     L->gy = L->py + MN_PAD + 30;
@@ -505,7 +505,7 @@ static void draw_status_card(const layout_t *L)
         int vx = L->rx + 46, vy = btn_y(L) - 23, vw = L->rw - 66;
         draw_zicon("volume", L->rx + 16, vy - 6, 18, 0xFFFFFF, 255);
         bb_rrect_a(vx, vy, vw, 6, 3, 0x30FFFFFFu, ROUND_ALL);
-        bb_rrect_a(vx, vy, 6 + (vw - 6) * volume / 100, 6, 3, 0xFF0A84FFu, ROUND_ALL);
+        bb_rrect_a(vx, vy, 6 + (vw - 6) * volume / 100, 6, 3, (0xFF000000u | harp_accent), ROUND_ALL);
         bb_circle_a((float)(vx + 3 + (vw - 6) * volume / 100), (float)(vy + 3), 8.0f, 0xFFFFFFFFu);
     }
     static const char *names[4] = {"Lock", "Log out", "Restart", "Shut down"};
@@ -542,7 +542,6 @@ static void draw_app_grid(const layout_t *L)
             int r = MN_ICON * 9 / 40 + 2;
             bb_shadow(ix + 2, iy + 3, MN_ICON - 4, MN_ICON - 4, r, 6, 3, 100);
             bb_rrect_a(ix, iy, MN_ICON, MN_ICON, r, 0xFF000000u | (app->color & 0xFFFFFF), ROUND_ALL);
-            bb_rrect_a(ix, iy, MN_ICON, MN_ICON / 2, r, 0x1CFFFFFFu, ROUND_TOP);
             if (app->symbol[0]) {
                 draw_zicon(app->symbol, ix + (MN_ICON - 32) / 2, iy + (MN_ICON - 32) / 2, 32, 0xFFFFFF, 255);
             } else {
@@ -576,7 +575,7 @@ void menu_draw(void)
     draw_set_alpha((uint32_t)(a * 255.0f));
     bb_shadow(L.px, L.py, L.pw, L.ph, MN_R, 30, 12, 150);
     bb_rrect_backdrop(L.px, L.py, L.pw, L.ph, MN_R);
-    bb_rrect_a(L.px, L.py, L.pw, L.ph, MN_R, 0xC4161719u, ROUND_ALL);
+    bb_rrect_a(L.px, L.py, L.pw, L.ph, MN_R, 0xA81E1E20u, ROUND_ALL);
     bb_rrect_ring(L.px, L.py, L.pw, L.ph, MN_R, 0x2EFFFFFFu);
     bb_rect_a(L.px + L.lw, L.py + MN_PAD, 1, L.ph - MN_PAD * 2, 0x22FFFFFFu);
     bb_text_at(L.gx + 6, text_baseline(L.py + MN_PAD, 22, 15), 15, 0xF2F4F6, heading());

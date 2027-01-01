@@ -38,6 +38,7 @@
 #include <time.h>
 
 #include "harp_draw.h"
+#include "harp_glass.h"
 #include "harp_shell.h"
 #include "harp_panels.h"
 #include "harp_wm.h"
@@ -61,6 +62,7 @@
 static uint32_t    *s_backbuf;
 static uint32_t    *s_bgbuf;
 static int          s_ctl_hover = -1;
+uint32_t            harp_accent = 0x3584E4;
 static font_face_t *s_font;
 static int          cx0, cy0, cx1, cy1;
 static uint32_t     s_galpha = 255;
@@ -350,6 +352,21 @@ void bb_rrect_backdrop(int x, int y, int w, int h, int r)
     }
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
+    int gx = bx < cx0 ? cx0 : bx, gy = by < cy0 ? cy0 : by;
+    int gw = (ex < cx1 ? ex : cx1) - gx, gh = (ey < cy1 ? ey : cy1) - gy;
+    const uint32_t *g = glass_render(a, sw, sh, MAT_SCALE, x - bx, y - by,
+                                     w, h, r, gx - x, gy - y, gw, gh);
+    if (g) {
+        for (int j = 0; j < gh; j++) {
+            uint32_t *d = s_backbuf + (size_t)(gy + j) * SCR_W + gx;
+            for (int i = 0; i < gw; i++) {
+                uint32_t c = g[(size_t)j * gw + i], alpha = eff_alpha(c >> 24);
+                if (alpha) d[i] = blend_rgb(d[i], c & 0xFFFFFFu, alpha);
+            }
+        }
+        free(a);
+        return;
+    }
     const uint8_t *lut = r > 0 ? cov_for(r) : NULL;
     for (int py = by < cy0 ? cy0 : by; py < ey && py < cy1; py++) {
         int ry = py - y, j = ry < r ? ry : ry >= h - r ? h - 1 - ry : -1;
@@ -813,7 +830,8 @@ void draw_window_t(const window_t *w, int focused)
             under_r[j * WIN_R + i] = (ly >= 0 && ly < (int)SCR_H && rx >= 0 && rx < (int)SCR_W) ? s_backbuf[ly * SCR_W + rx] : 0;
         }
     uint32_t tcol = focused ? C_TITLEBAR_F : C_TITLEBAR;
-    bb_rrect_a(fx, fy, fw, TITLEBAR_H + WIN_R, WIN_R, 0xFF000000u | tcol, ROUND_TOP);
+    bb_rrect_backdrop(fx, fy, fw, TITLEBAR_H + WIN_R, WIN_R);
+    bb_rrect_a(fx, fy, fw, TITLEBAR_H + WIN_R, WIN_R, (focused ? 0xA8000000u : 0xD0000000u) | tcol, ROUND_TOP);
     int cy_top = fy + TITLEBAR_H, cy_bot = fy + TITLEBAR_H + w->h;
     int py0 = cy_top < cy0 ? cy0 : cy_top, py1 = cy_bot > cy1 ? cy1 : cy_bot;
     int px0 = fx < cx0 ? cx0 : fx, px1 = fx + fw > cx1 ? cx1 : fx + fw;
@@ -883,7 +901,7 @@ void dash_panel(int x, int y, int w, int h)
 {
     bb_shadow(x, y, w, h, DASH_R, 14, 6, 120);
     bb_rrect_backdrop(x, y, w, h, DASH_R);
-    bb_rrect_a(x, y, w, h, DASH_R, 0x80000000u | C_PANEL, ROUND_ALL);
+    bb_rrect_a(x, y, w, h, DASH_R, 0x5C000000u | C_PANEL, ROUND_ALL);
     bb_rrect_ring(x, y, w, h, DASH_R, 0x1CFFFFFFu);
 }
 
@@ -914,41 +932,30 @@ static void draw_text_tile(int x, int y, int size, uint32_t color, const char *l
     bb_text_at(x + (size - ltw) / 2, text_baseline(y, size, fs), fs, 0xFFFFFF, lbl);
 }
 
-static void draw_start_glyph(int x, int y, int sz, float hover)
+static void draw_topbar(void)
 {
-    int icon = sz + (int)(hover * 5.0f);
-    int ix = x - (icon - sz) / 2, iy = y - (int)(hover * 4.0f) - (icon - sz) / 2;
-    if (s_ic_start) {
-        img_shadow(s_ic_start, ix, iy, icon, 1, 2, 6, 120);
-        img_blit(s_ic_start, ix, iy, icon, 255);
-        return;
-    }
-    int r = icon * 9 / 40 + 2;
-    bb_rrect_a(ix, iy, icon, icon, r, 0xFF2F6FEDu, ROUND_ALL);
-    int g = icon / 5, sp = 3, ox = ix + (icon - g * 2 - sp) / 2, oy = iy + (icon - g * 2 - sp) / 2;
-    for (int j = 0; j < 2; j++)
-        for (int i = 0; i < 2; i++)
-            bb_rrect_a(ox + i * (g + sp), oy + j * (g + sp), g, g, 3, 0xFFFFFFFFu, ROUND_ALL);
+    if (!clip_hit(0, 0, (int)SCR_W, TOPBAR_H)) return;
+    bb_rrect_backdrop(-2, -2, (int)SCR_W + 4, TOPBAR_H + 2, 2);
+    bb_rect_a(0, 0, (int)SCR_W, TOPBAR_H, 0x8C000000u | C_PANEL);
+    int base = text_baseline(0, TOPBAR_H, 13);
+    bb_text_at(14, base, 13, 0xF2F2F4, "Activities");
+    struct timeval tv;
+    gettimeofday(&tv, NULL);
+    time_t now = tv.tv_sec;
+#ifdef HARP_BUILD_LINUX
+    now += localtime(&now)->tm_gmtoff;
+#endif
+    char tbuf[40];
+    strftime(tbuf, sizeof(tbuf), "%a %d %b  %H:%M", gmtime(&now));
+    bb_text_at(((int)SCR_W - text_w_sz(tbuf, 13)) / 2, base, 13, 0xF2F2F4, tbuf);
 }
 
 void draw_dash(void)
 {
+    draw_topbar();
     int dt = dash_area_top();
     if (!clip_hit(0, dt - 14, (int)SCR_W, DASH_H + DASH_MARGIN + 40)) return;
     int x = 0, y = 0, w = 0;
-    if (clock_dash_layout(&x, &y, &w)) {
-        dash_panel(x, y, w, DASH_H);
-        struct timeval tv;
-        gettimeofday(&tv, NULL);
-#ifdef HARP_BUILD_LINUX
-        tv.tv_sec += localtime(&tv.tv_sec)->tm_gmtoff;
-#endif
-        int sec = (int)(tv.tv_sec % 86400);
-        char tbuf[16];
-        snprintf(tbuf, sizeof(tbuf), "%02d:%02d", sec / 3600, (sec % 3600) / 60);
-        int tw = text_w_sz(tbuf, 16);
-        bb_text_at(x + (w - tw) / 2, text_baseline(y, DASH_H, 16), 16, 0xDADDE1, tbuf);
-    }
     if (launcher_dash_layout(&x, &y, &w)) {
         dash_panel(x, y, w, DASH_H);
         if (dock_count && w > LAUNCH_PAD * 2 + dock_count * (LAUNCH_ICON + LAUNCH_GAP))
@@ -989,10 +996,6 @@ void draw_dash(void)
             bx += LAUNCH_ICON + LAUNCH_GAP;
             shown++;
         }
-    }
-    if (start_dash_layout(&x, &y, &w)) {
-        dash_panel(x, y, w, DASH_H);
-        draw_start_glyph(x + LAUNCH_PAD, y + (DASH_H - LAUNCH_ICON) / 2, LAUNCH_ICON, anim_hover_value(MAX_LAUNCH_APPS));
     }
 }
 
