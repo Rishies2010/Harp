@@ -70,6 +70,8 @@ install: $(APP)
 	$(VHD_MAN) $(VHD) import assets/bg/bg5.jpg /lib/harp/bg5.jpg
 	$(VHD_MAN) $(VHD) import assets/bg/bg6.jpg /lib/harp/bg6.jpg
 	$(VHD_MAN) $(VHD) import assets/bg/bg7.jpg /lib/harp/bg7.jpg
+	$(VHD_MAN) $(VHD) import assets/other/harp1024.png /lib/harp/harp.png
+	$(VHD_MAN) $(VHD) import assets/other/zen1024.png /lib/harp/zen.png
 	$(VHD_MAN) $(VHD) mkdir sys/crash
 	$(VHD_MAN) $(VHD) import assets/crash/AC.tga sys/crash/AC.tga
 	$(VHD_MAN) $(VHD) import assets/crash/DF.tga sys/crash/DF.tga
