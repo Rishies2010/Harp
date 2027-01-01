@@ -42,7 +42,7 @@
 #define MAX_LAUNCH_APPS 48
 #endif
 #define TITLEBAR_H  28
-#define WIN_R        12
+#define WIN_R        10
 
 typedef struct {
     int active;
@@ -136,6 +136,8 @@ int  start_dash_layout(int *x, int *y, int *w);
 int  launcher_dash_layout(int *x, int *y, int *w);
 int  running_dash_layout(int *x, int *y, int *w, int *visible_count);
 int  screenshot_btn_at(int x, int y);
+int  zoom_btn_at(int idx, int x, int y);
+int  win_pinned(int idx);
 int  start_btn_at(int x, int y);
 int  launcher_btn_at(int x, int y);
 int  dash_btn_at(int x, int y);

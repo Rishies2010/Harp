@@ -74,7 +74,6 @@
 static font_face_t *s_font;
 static uint32_t *backbuf = NULL;
 static uint32_t *bgbuf = NULL;
-static uint32_t *bgblur = NULL;
 static fb_info_t fb;
 static socket_file_t *ev_sock = NULL;
 static char bg_path[512];
@@ -474,69 +473,6 @@ static void launch_launcher_app(int idx)
     play_sfx("launch");
 }
 
-static void box_blur_h(uint32_t *src, uint32_t *dst, int w, int h, int r)
-{
-    int diam = 2 * r + 1;
-    for (int y = 0; y < h; y++)
-    {
-        uint32_t *s = src + y * w, *d = dst + y * w;
-        uint32_t sr = 0, sg = 0, sb = 0;
-        for (int x = -r; x <= r; x++)
-        {
-            int sx = x < 0 ? 0 : (x >= w ? w - 1 : x);
-            uint32_t p = s[sx];
-            sr += (p >> 16) & 0xFF;
-            sg += (p >> 8) & 0xFF;
-            sb += p & 0xFF;
-        }
-        for (int x = 0; x < w; x++)
-        {
-            d[x] = 0xFF000000 | ((sr / diam) << 16) | ((sg / diam) << 8) | (sb / diam);
-            int xl = x - r;
-            if (xl < 0)
-                xl = 0;
-            int xr = x + r + 1;
-            if (xr >= w)
-                xr = w - 1;
-            uint32_t pl = s[xl], pr = s[xr];
-            sr += ((pr >> 16) & 0xFF) - ((pl >> 16) & 0xFF);
-            sg += ((pr >> 8) & 0xFF) - ((pl >> 8) & 0xFF);
-            sb += (pr & 0xFF) - (pl & 0xFF);
-        }
-    }
-}
-
-static void box_blur_v(uint32_t *src, uint32_t *dst, int w, int h, int r)
-{
-    int diam = 2 * r + 1;
-    for (int x = 0; x < w; x++)
-    {
-        uint32_t sr = 0, sg = 0, sb = 0;
-        for (int y = -r; y <= r; y++)
-        {
-            int sy = y < 0 ? 0 : (y >= h ? h - 1 : y);
-            uint32_t p = src[sy * w + x];
-            sr += (p >> 16) & 0xFF;
-            sg += (p >> 8) & 0xFF;
-            sb += p & 0xFF;
-        }
-        for (int y = 0; y < h; y++)
-        {
-            dst[y * w + x] = 0xFF000000 | ((sr / diam) << 16) | ((sg / diam) << 8) | (sb / diam);
-            int yt = y - r;
-            if (yt < 0)
-                yt = 0;
-            int yb = y + r + 1;
-            if (yb >= h)
-                yb = h - 1;
-            uint32_t pt = src[yt * w + x], pb = src[yb * w + x];
-            sr += ((pb >> 16) & 0xFF) - ((pt >> 16) & 0xFF);
-            sg += ((pb >> 8) & 0xFF) - ((pt >> 8) & 0xFF);
-            sb += (pb & 0xFF) - (pt & 0xFF);
-        }
-    }
-}
-
 #pragma pack(push, 1)
 typedef struct
 {
@@ -779,6 +715,11 @@ static void bake_bgbuf(void)
 {
     int bw = 0, bh = 0;
     uint32_t *img = image_load(bg_path, &bw, &bh);
+    if (img && bw == (int)SCR_W && bh == (int)SCR_H)
+    {
+        bgbuf = img;
+        return;
+    }
     bgbuf = (uint32_t *)malloc(SCR_W * SCR_H * 4);
     if (!bgbuf)
     {
@@ -1139,7 +1080,6 @@ static void free_launcher_icons(void)
 {
     for (int i = 0; i < MAX_LAUNCH_APPS; i++)
     {
-        img_free((img_t *)launcher_apps[i].icon_dock);
         img_free((img_t *)launcher_apps[i].icon_menu);
         launcher_apps[i].icon_dock = NULL;
         launcher_apps[i].icon_menu = NULL;
@@ -1193,11 +1133,10 @@ static void load_app_icons(launcher_app_t *app)
 #else
     snprintf(path, sizeof(path), "%s/lib/harp/icons/%s.png", drive_root, file);
 #endif
-    app->icon_dock = img_load_png(path, 48, 48);
     app->icon_menu = img_load_png(path, 72, 72);
+    app->icon_dock = app->icon_menu;
     if (!app->icon_dock || !app->icon_menu)
     {
-        img_free((img_t *)app->icon_dock);
         img_free((img_t *)app->icon_menu);
         app->icon_dock = NULL;
         app->icon_menu = NULL;
@@ -1325,50 +1264,6 @@ static void damage_window_idx(int idx)
     damage_rect(x, y, w, h);
 }
 
-static void bake_bgblur(void)
-{
-    if (!bgbuf)
-        return;
-    int bw = ((int)SCR_W + BLUR_SCALE - 1) / BLUR_SCALE;
-    int bh = ((int)SCR_H + BLUR_SCALE - 1) / BLUR_SCALE;
-    size_t px = (size_t)bw * bh;
-    uint32_t *a = (uint32_t *)malloc(px * 4);
-    uint32_t *b = (uint32_t *)malloc(px * 4);
-    if (!a || !b)
-    {
-        free(a);
-        free(b);
-        return;
-    }
-    for (int y = 0; y < bh; y++)
-    {
-        for (int x = 0; x < bw; x++)
-        {
-            uint32_t r = 0, g = 0, bl = 0, n = 0;
-            for (int sy = y * BLUR_SCALE; sy < (y + 1) * BLUR_SCALE && sy < (int)SCR_H; sy++)
-            {
-                for (int sx = x * BLUR_SCALE; sx < (x + 1) * BLUR_SCALE && sx < (int)SCR_W; sx++)
-                {
-                    uint32_t c = bgbuf[(size_t)sy * SCR_W + sx];
-                    r += (c >> 16) & 0xFF;
-                    g += (c >> 8) & 0xFF;
-                    bl += c & 0xFF;
-                    n++;
-                }
-            }
-            a[(size_t)y * bw + x] = 0xFF000000U | ((r / n) << 16) | ((g / n) << 8) | (bl / n);
-        }
-    }
-    int radius = BLUR_R / BLUR_SCALE > 0 ? BLUR_R / BLUR_SCALE : 1;
-    for (int pass = 0; pass < 2; pass++)
-    {
-        box_blur_h(a, b, bw, bh, radius);
-        box_blur_v(b, a, bw, bh, radius);
-    }
-    free(b);
-    bgblur = a;
-}
-
 static void resolve_font(char *out, size_t size, const char *name)
 {
     if (strchr(name, '/'))
@@ -1423,14 +1318,8 @@ static void reload_wallpaper(void)
         free(bgbuf);
         bgbuf = NULL;
     }
-    if (bgblur)
-    {
-        free(bgblur);
-        bgblur = NULL;
-    }
     bake_bgbuf();
-    bake_bgblur();
-    draw_init(backbuf, bgbuf, bgblur, s_font);
+    draw_init(backbuf, bgbuf, s_font);
     request_full_redraw();
 }
 
@@ -1909,7 +1798,6 @@ int main(int argc, char *argv[])
 
     zen_fbclaim();
     bake_bgbuf();
-    bake_bgblur();
 
     if (greet_fd < 0)
     {
@@ -1932,7 +1820,7 @@ int main(int argc, char *argv[])
     font_prime_ascii(s_font, 11);
     font_prime_ascii(s_font, 16);
 
-    draw_init(backbuf, bgbuf, bgblur, s_font);
+    draw_init(backbuf, bgbuf, s_font);
     if (greet_fd < 0)
         load_system_icons();
 
@@ -2082,6 +1970,8 @@ int main(int argc, char *argv[])
         }
         if (moved)
         {
+            int ch = menu_is_visible() ? -1 : win_at((int)mx, (int)my);
+            ctl_hover_set(ch >= 0 && (close_btn_at(ch, (int)mx, (int)my) || min_btn_at(ch, (int)mx, (int)my) || zoom_btn_at(ch, (int)mx, (int)my)) ? ch : -1);
             int hs = -1;
             int lb = launcher_btn_at((int)mx, (int)my);
             if (lb >= 0)
@@ -2254,7 +2144,14 @@ int main(int argc, char *argv[])
                 }
                 else if (lb >= 0)
                 {
-                    launch_launcher_app(lb);
+                    int open = -1;
+                    for (int i = 0; i < MAX_WINDOWS && open < 0; i++)
+                        if (windows[i].active && app_for_title(windows[i].title) == lb)
+                            open = i;
+                    if (open >= 0)
+                        restore_window(open);
+                    else
+                        launch_launcher_app(lb);
                 }
                 else if (db >= 0)
                 {
@@ -2289,6 +2186,10 @@ int main(int argc, char *argv[])
                     else if (min_btn_at(clicked, (int)mx, (int)my) && already)
                     {
                         minimize_window(clicked);
+                    }
+                    else if (zoom_btn_at(clicked, (int)mx, (int)my) && already)
+                    {
+                        window_action(clicked, CTX_WIN_MAX);
                     }
                     else if (already && resize_edges_at(clicked, (int)mx, (int)my))
                     {

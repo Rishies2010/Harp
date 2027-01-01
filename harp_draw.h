@@ -57,7 +57,7 @@ extern int dirty_full;
 #define BLUR_SCALE 4
 
 void draw_set_opaque(int opaque);
-void draw_init(uint32_t *backbuf, uint32_t *bgbuf, uint32_t *bgblur, font_face_t *font);
+void draw_init(uint32_t *backbuf, uint32_t *bgbuf, font_face_t *font);
 void dirty_mark(int x, int y, int w, int h);
 void dirty_all(void);
 
@@ -96,6 +96,7 @@ void img_blit_mask(const img_t *im, int x, int y, int size, uint32_t rgb, uint32
 void dash_panel(int x, int y, int w, int h);
 void draw_zicon(const char *name, int x, int y, int size, uint32_t rgb, uint32_t alpha);
 
+void ctl_hover_set(int idx);
 void draw_window_t(const window_t *w, int focused);
 void draw_dash(void);
 const uint32_t *draw_wallpaper(void);

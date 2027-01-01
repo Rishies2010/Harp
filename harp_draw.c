@@ -51,16 +51,16 @@
 #define BTN_R        12
 #define MAX_DMG       8
 
-#define C_TITLEBAR   0x14161A
-#define C_TITLEBAR_F 0x1E2127
-#define C_TITLE_DIM  0x70757D
-#define C_TITLE_ACT  0xE6E8EB
-#define C_PANEL      0x0C0D10
+#define C_TITLEBAR   0x28282A
+#define C_TITLEBAR_F 0x36363A
+#define C_TITLE_DIM  0x7C7C80
+#define C_TITLE_ACT  0xE4E4E6
+#define C_PANEL      0x1E1E20
 #define C_WHITE      0xFFFFFF
 
 static uint32_t    *s_backbuf;
 static uint32_t    *s_bgbuf;
-static uint32_t    *s_bgblur;
+static int          s_ctl_hover = -1;
 static font_face_t *s_font;
 static int          cx0, cy0, cx1, cy1;
 static uint32_t     s_galpha = 255;
@@ -116,11 +116,10 @@ void draw_set_opaque(int opaque)
     memset(mats, 0, sizeof(mats));
 }
 
-void draw_init(uint32_t *backbuf, uint32_t *bgbuf, uint32_t *bgblur, font_face_t *font)
+void draw_init(uint32_t *backbuf, uint32_t *bgbuf, font_face_t *font)
 {
     s_backbuf = backbuf;
     s_bgbuf   = bgbuf;
-    s_bgblur  = bgblur;
     s_font    = font;
     dtx_count = ((int)SCR_W + DTILE - 1) / DTILE;
     if (dtx_count > MAX_DTX) dtx_count = MAX_DTX;
@@ -240,7 +239,7 @@ void bb_rect_a(int x, int y, int w, int h, uint32_t argb)
 typedef int (*src_fn)(int px, int py, uint32_t *out);
 
 static void rrect_core(int x, int y, int w, int h, int r, uint32_t rgb, uint32_t a8,
-                       round_corners_t corners, int use_backdrop)
+                       round_corners_t corners)
 {
     if (w <= 0 || h <= 0) return;
     if (!clip_hit(x, y, w, h)) return;
@@ -262,7 +261,6 @@ static void rrect_core(int x, int y, int w, int h, int r, uint32_t rgb, uint32_t
         int bl = (band == 2 && (corners & 0x04)), br = (band == 2 && (corners & 0x08));
         int left_round = tl || bl, right_round = tr || br;
         uint32_t *d = s_backbuf + py * SCR_W;
-        const uint32_t *bd = use_backdrop ? s_bgblur + (py / BLUR_SCALE) * ((SCR_W + BLUR_SCALE - 1) / BLUR_SCALE) : NULL;
         for (int px = x0; px < x1; px++) {
             int rx = px - x;
             uint32_t c = 255;
@@ -272,7 +270,7 @@ static void rrect_core(int x, int y, int w, int h, int r, uint32_t rgb, uint32_t
             uint32_t a = a8 == 255 ? c : (a8 * c + 127) / 255;
             a = eff_alpha(a);
             if (a == 0) continue;
-            uint32_t col = bd ? bd[px / BLUR_SCALE] : rgb;
+            uint32_t col = rgb;
             d[px] = blend_rgb(d[px], col, a);
         }
     }
@@ -280,7 +278,7 @@ static void rrect_core(int x, int y, int w, int h, int r, uint32_t rgb, uint32_t
 
 void bb_rrect_a(int x, int y, int w, int h, int r, uint32_t argb, round_corners_t corners)
 {
-    rrect_core(x, y, w, h, r, argb & 0xFFFFFFu, argb >> 24, corners, 0);
+    rrect_core(x, y, w, h, r, argb & 0xFFFFFFu, argb >> 24, corners);
 }
 
 static void box_pass(uint32_t *dst, const uint32_t *src, int len, int lines, int step, int stride)
@@ -848,23 +846,37 @@ void draw_window_t(const window_t *w, int focused)
                 }
             }
     }
-    bb_rect_a(fx + WIN_R, fy, fw - WIN_R * 2, 1, 0x1CFFFFFFu);
     bb_rrect_ring(fx, fy, fw, fh, WIN_R, 0x22FFFFFFu);
     char lbl[48];
-    fit_text(lbl, sizeof(lbl), w->title, fw - 120, TITLE_FONT);
+    fit_text(lbl, sizeof(lbl), w->title, fw - 152, TITLE_FONT);
     int tw = text_w_sz(lbl, TITLE_FONT);
     int lx = fx + (fw - tw) / 2;
-    if (lx < fx + 14) lx = fx + 14;
+    if (lx < fx + 72) lx = fx + 72;
     bb_text_at(lx, text_baseline(fy, TITLEBAR_H, TITLE_FONT), TITLE_FONT, focused ? C_TITLE_ACT : C_TITLE_DIM, lbl);
-    int bcx = fx + fw - 5 - 7 - 3, bcy = fy + TITLEBAR_H / 2;
-    bb_circle_a((float)bcx, (float)bcy, 8.0f, focused ? 0xFFE5484Du : 0xFF4A3033u);
-    if (focused) {
-        bb_line_a(bcx - 3.0f, bcy - 3.0f, bcx + 3.0f, bcy + 3.0f, 1.6f, 0xE0FFFFFFu);
-        bb_line_a(bcx - 3.0f, bcy + 3.0f, bcx + 3.0f, bcy - 3.0f, 1.6f, 0xE0FFFFFFu);
+    int bcy = fy + TITLEBAR_H / 2;
+    static const uint32_t lit[3] = {0xFFFF5F57u, 0xFFFEBC2Eu, 0xFF28C840u};
+    int hover = s_ctl_hover == (int)(w - windows);
+    for (int k = 0; k < 3; k++) {
+        int cx = fx + 16 + k * 20, on = (focused || hover) && (k < 2 || w->resizable);
+        bb_circle_a((float)cx, (float)bcy, 6.0f, on ? lit[k] : 0xFF55555Au);
+        if (!hover || !on) continue;
+        if (k == 0) {
+            bb_line_a(cx - 2.5f, bcy - 2.5f, cx + 2.5f, bcy + 2.5f, 1.3f, 0x90000000u);
+            bb_line_a(cx - 2.5f, bcy + 2.5f, cx + 2.5f, bcy - 2.5f, 1.3f, 0x90000000u);
+        } else {
+            bb_line_a(cx - 3.0f, (float)bcy, cx + 3.0f, (float)bcy, 1.3f, 0x90000000u);
+            if (k == 2) bb_line_a((float)cx, bcy - 3.0f, (float)cx, bcy + 3.0f, 1.3f, 0x90000000u);
+        }
     }
-    int mcx = bcx - 22;
-    bb_circle_a((float)mcx, (float)bcy, 8.0f, focused ? 0xFFF5A524u : 0xFF4A4333u);
-    if (focused) bb_line_a(mcx - 3.0f, (float)bcy, mcx + 3.0f, (float)bcy, 1.6f, 0xE0FFFFFFu);
+}
+
+void ctl_hover_set(int idx)
+{
+    if (idx == s_ctl_hover) return;
+    int old = s_ctl_hover;
+    s_ctl_hover = idx;
+    if (old >= 0 && windows[old].active) damage_rect(windows[old].x, windows[old].y, 72, TITLEBAR_H);
+    if (idx >= 0) damage_rect(windows[idx].x, windows[idx].y, 72, TITLEBAR_H);
 }
 
 void dash_panel(int x, int y, int w, int h)
@@ -873,7 +885,6 @@ void dash_panel(int x, int y, int w, int h)
     bb_rrect_backdrop(x, y, w, h, DASH_R);
     bb_rrect_a(x, y, w, h, DASH_R, 0x80000000u | C_PANEL, ROUND_ALL);
     bb_rrect_ring(x, y, w, h, DASH_R, 0x1CFFFFFFu);
-    bb_rect_a(x + DASH_R, y, w - DASH_R * 2, 1, 0x24FFFFFFu);
 }
 
 static int running_for_app(int app)
@@ -888,7 +899,6 @@ static void draw_text_tile(int x, int y, int size, uint32_t color, const char *l
     int r = size * 9 / 40 + 2;
     bb_shadow(x + 1, y + 2, size - 2, size - 2, r, 4, 2, 80);
     bb_rrect_a(x, y, size, size, r, 0xFF000000u | (color & 0xFFFFFF), ROUND_ALL);
-    bb_rrect_a(x, y, size, size / 2, r, 0x1CFFFFFFu, ROUND_TOP);
     bb_rrect_ring(x, y, size, size, r, 0x30FFFFFFu);
     if (symbol && symbol[0]) {
         int isz = size >= 50 ? 32 : 24;
@@ -902,15 +912,6 @@ static void draw_text_tile(int x, int y, int size, uint32_t color, const char *l
     int ltw = text_w_sz(lbl, fs);
     while (lbl[1] && ltw > size - 6) { lbl[strlen(lbl) - 1] = 0; ltw = text_w_sz(lbl, fs); }
     bb_text_at(x + (size - ltw) / 2, text_baseline(y, size, fs), fs, 0xFFFFFF, lbl);
-}
-
-static void draw_plus_glyph(int x, int y, int sz)
-{
-    int r = sz * 9 / 40 + 2;
-    bb_rrect_a(x, y, sz, sz, r, 0xE0202328u, ROUND_ALL);
-    bb_rrect_ring(x, y, sz, sz, r, 0x30FFFFFFu);
-    int isz = sz >= 50 ? 32 : 24;
-    draw_zicon("camera", x + (sz - isz) / 2, y + (sz - isz) / 2, isz, 0xFFFFFF, 255);
 }
 
 static void draw_start_glyph(int x, int y, int sz, float hover)
@@ -944,16 +945,14 @@ void draw_dash(void)
 #endif
         int sec = (int)(tv.tv_sec % 86400);
         char tbuf[16];
-        snprintf(tbuf, sizeof(tbuf), "%02d:%02d:%02d", sec / 3600, (sec % 3600) / 60, sec % 60);
+        snprintf(tbuf, sizeof(tbuf), "%02d:%02d", sec / 3600, (sec % 3600) / 60);
         int tw = text_w_sz(tbuf, 16);
         bb_text_at(x + (w - tw) / 2, text_baseline(y, DASH_H, 16), 16, 0xDADDE1, tbuf);
     }
-    if (screenshot_dash_layout(&x, &y, &w)) {
-        dash_panel(x, y, w, DASH_H);
-        draw_plus_glyph(x + LAUNCH_PAD, y + (DASH_H - LAUNCH_ICON) / 2, LAUNCH_ICON);
-    }
     if (launcher_dash_layout(&x, &y, &w)) {
         dash_panel(x, y, w, DASH_H);
+        if (dock_count && w > LAUNCH_PAD * 2 + dock_count * (LAUNCH_ICON + LAUNCH_GAP))
+            bb_rect_a(x + LAUNCH_PAD + dock_count * (LAUNCH_ICON + LAUNCH_GAP) + 1, y + 9, 1, DASH_H - 18, 0x38FFFFFFu);
         int ix = x + LAUNCH_PAD, iy = y + (DASH_H - LAUNCH_ICON) / 2;
         for (int k = 0; k < dock_count; k++) {
             int ai = dock_idx[k];
@@ -975,27 +974,19 @@ void draw_dash(void)
     }
     int visible = 0;
     if (running_dash_layout(&x, &y, &w, &visible)) {
-        dash_panel(x, y, w, DASH_H);
-        int bx = x + DASH_PAD, shown = 0, top = z_top();
-        for (int i = 0; i < MAX_WINDOWS; i++) {
-            if (!windows[i].active) continue;
-            if (shown >= visible) break;
-            if (bx + BTN_W > x + w - DASH_PAD) break;
-            int is_top = (i == top && !windows[i].minimized);
-            int by = y + (DASH_H - BTN_H) / 2;
-            bb_rrect_a(bx, by, BTN_W, BTN_H, BTN_R, is_top ? 0x40FFFFFFu : 0x1AFFFFFFu, ROUND_ALL);
-            if (is_top) bb_rrect_ring(bx, by, BTN_W, BTN_H, BTN_R, 0x30FFFFFFu);
+        int bx = x, shown = 0;
+        for (int i = 0; i < MAX_WINDOWS && shown < visible; i++) {
+            if (!windows[i].active || win_pinned(i)) continue;
+            int iy = y + (DASH_H - LAUNCH_ICON) / 2;
             int ai = app_for_title(windows[i].title);
-            int tx = bx + 10, avail = BTN_W - 20;
-            if (ai >= 0 && launcher_apps[ai].icon_dock) {
-                img_blit((const img_t *)launcher_apps[ai].icon_dock, bx + 6, by + (BTN_H - 24) / 2, 24, windows[i].minimized ? 150 : 255);
-                tx = bx + 36;
-                avail = BTN_W - 44;
+            if (ai >= 0 && launcher_apps[ai].icon_dock)
+                img_blit((const img_t *)launcher_apps[ai].icon_dock, bx, iy, LAUNCH_ICON, 255);
+            else {
+                char ini[2] = {windows[i].title[0], 0};
+                draw_text_tile(bx, iy, LAUNCH_ICON, 0x5A5A60, ini, NULL);
             }
-            char lbl[64];
-            fit_text(lbl, sizeof(lbl), windows[i].title, avail, 13);
-            bb_text_at(tx, text_baseline(by, BTN_H, 13), 13, is_top ? 0xF2F4F6 : 0x8C9199, lbl);
-            bx += BTN_W + 6;
+            bb_circle_a(bx + LAUNCH_ICON / 2.0f, (float)(y + DASH_H - 4), 1.8f, 0xE6FFFFFFu);
+            bx += LAUNCH_ICON + LAUNCH_GAP;
             shown++;
         }
     }

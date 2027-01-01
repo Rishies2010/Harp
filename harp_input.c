@@ -135,6 +135,10 @@ void     input_set_kbd_grab(int on) { s_grab = on; }
 int translate_key(uint16_t code, uint32_t mods, int32_t value)
 {
     if (value == 0) return 0;
+    if (code >= 71 && code <= 83) return "789-456+1230."[code - 71];
+    if (code == 96) return '\n';
+    if (code == 98) return '/';
+    if (code == 55) return '*';
     int shift = (mods & HARP_MOD_SHIFT) != 0;
     int caps  = (mods & HARP_MOD_CAPS)  != 0;
     int ctrl  = (mods & HARP_MOD_CTRL)  != 0;
