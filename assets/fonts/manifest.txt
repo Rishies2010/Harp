@@ -1,0 +1,22 @@
+ZenOS Harp - Random Local Font Collection
+Static TrueType | Latin ASCII | Upright
+=================================================================
+
+extra1.ttf | Hack | Bold | weight=700 | /usr/share/fonts/source-foundry-hack-fonts/Hack-Bold.ttf
+extra2.ttf | Noto Sans Mono | ExtraCondensed SemiBold,Regular | weight=600 | /usr/share/fonts/google-noto/NotoSansMono-ExtraCondensedSemiBold.ttf
+extra3.ttf | JetBrains Mono NL | SemiBold,Regular | weight=600 | /usr/local/share/fonts/j/JetBrainsMonoNL_SemiBold.ttf
+extra4.ttf | Liberation Mono | Bold | weight=700 | /usr/share/fonts/liberation-mono-fonts/LiberationMono-Bold.ttf
+extra5.ttf | Liberation Sans | Bold | weight=700 | /usr/share/fonts/liberation-sans-fonts/LiberationSans-Bold.ttf
+extra6.ttf | Noto Sans | SemiBold,Regular | weight=600 | /usr/share/fonts/google-noto/NotoSans-SemiBold.ttf
+extra7.ttf | Lato | Semibold,Regular | weight=600 | /usr/share/fonts/lato-fonts/Lato-Semibold.ttf
+extra8.ttf | Noto Serif | SemiCondensed SemiBold,Regular | weight=600 | /usr/share/fonts/google-noto/NotoSerif-SemiCondensedSemiBold.ttf
+extra9.ttf | Padauk | Bold | weight=700 | /usr/share/fonts/sil-padauk-fonts/Padauk-Bold.ttf
+extra10.ttf | Liberation Serif | Bold | weight=700 | /usr/share/fonts/liberation-serif-fonts/LiberationSerif-Bold.ttf
+extra11.ttf | Caladea | Bold | weight=700 | /usr/share/fonts/google-crosextra-caladea-fonts/Caladea-Bold.ttf
+extra12.ttf | Droid Sans | Bold | weight=700 | /usr/share/fonts/google-droid-sans-fonts/DroidSans-Bold.ttf
+extra13.ttf | Inter Display | SemiBold,Regular | weight=600 | /home/nqetm/.local/share/fonts/InterDisplay-SemiBold.ttf
+extra14.ttf | Adwaita Mono | Bold | weight=700 | /usr/share/fonts/adwaita-mono-fonts/AdwaitaMono-Bold.ttf
+extra15.ttf | Open Sans | Semibold,Regular | weight=600 | /usr/share/fonts/open-sans/OpenSans-Semibold.ttf
+extra16.ttf | Roboto Slab | Bold | weight=700 | /usr/share/fonts/google-roboto-slab-fonts/RobotoSlab-Bold.ttf
+extra17.ttf | JetBrains Mono | SemiBold,Regular | weight=600 | /usr/local/share/fonts/j/JetBrainsMono_SemiBold.ttf
+extra18.ttf | Carlito | Bold | weight=700 | /usr/share/fonts/google-carlito-fonts/Carlito-Bold.ttf
