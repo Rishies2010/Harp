@@ -1,4 +1,6 @@
+#include <fcntl.h>
 #include <stdio.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -49,6 +51,18 @@ void clip_chunk(const char *text, int more)
     pending[0] = 0;
 }
 
+#ifndef HARP_BUILD_LINUX
+static void harp_clip_store(const char *text)
+{
+    int fd = open("/tmp/harp.clip", O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    if (fd < 0)
+        return;
+    if (write(fd, text, strlen(text)) < 0)
+        perror("clipboard");
+    close(fd);
+}
+#endif
+
 static void type_text(const char *s)
 {
 #ifdef HARP_BUILD_LINUX
@@ -79,6 +93,9 @@ static void clip_pick(int i)
     memcpy(text, clips[i], CLIP_LEN);
     clip_shown = 0;
     clip_add(text);
+#ifndef HARP_BUILD_LINUX
+    harp_clip_store(text);
+#endif
     type_text(text);
     damage_all();
 }

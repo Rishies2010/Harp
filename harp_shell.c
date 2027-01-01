@@ -451,7 +451,7 @@ void shell_draw(void)
     bb_text_at(px + pw - 76, text_baseline(py + 10, 24, 12), 12, 0x0A84FF, "Clear All");
     bb_text_at(px + pw - 130, text_baseline(py + 10, 24, 12), 12, quiet ? 0xFF9F0A : 0x6E747C, quiet ? "DND on" : "DND off");
     if (!count)
-        bb_text_at(px + 16, text_baseline(py + 44, ROW, 13), 13, 0x9AA0A8, "Nothing new");
+        bb_text_at(px + 16, text_baseline(py + 44, ROW, 13), 13, 0x9AA0A8, "A very deserted place.");
     for (int i = 0; i < count && i < SHOWN; i++)
     {
         bb_rect_a(px + 16, py + 42 + i * ROW, pw - 32, 1, 0x1EFFFFFFu);
