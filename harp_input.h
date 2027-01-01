@@ -34,6 +34,15 @@
 
 #pragma once
 #include <stdint.h>
+#include <linux/input.h>
+
+#ifndef KEY_MUTE
+#define KEY_SYSRQ 99
+#define KEY_MUTE 113
+#define KEY_VOLUMEDOWN 114
+#define KEY_VOLUMEUP 115
+#endif
+
 
 void input_init(int kbd_fd, int mouse_fd, uint32_t start_x, uint32_t start_y);
 
