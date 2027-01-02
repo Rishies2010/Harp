@@ -452,8 +452,8 @@ static void draw_clock_face(const layout_t *L)
 static void draw_status_card(const layout_t *L)
 {
     int x = L->rx, y = L->card_y, w = L->rw, h = L->card_h;
-    bb_rrect_a(x, y, w, h, 16, 0x1CFFFFFFu, ROUND_ALL);
-    bb_rrect_ring(x, y, w, h, 16, 0x22FFFFFFu);
+    (void)h;
+    bb_rect_a(x, y, w, 1, 0x28FFFFFFu);
     int net_up = have_power && (pinfo.flags & ZEN_POWER_NET);
     int ry = y + 14;
     const img_t *ni = draw_icon_network();

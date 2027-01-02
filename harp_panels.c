@@ -168,7 +168,10 @@ int panels_click(int px, int py)
         damage_all();
         if (px < x || px >= x + w || py < y || py >= y + h)
         {
-            cal_shown = 0;
+            int kx = 0, ky = 0, kw = 0;
+            clock_dash_layout(&kx, &ky, &kw);
+            if (px < kx || py < ky)
+                cal_shown = 0;
             return 0;
         }
         if (py < y + 48)
@@ -183,35 +186,57 @@ static void centered(int cx, int y, int size, uint32_t color, const char *s)
     bb_text_at(cx - text_w_sz(s, size) / 2, text_baseline(y, 24, size), size, color, s);
 }
 
+static long civil_days(int y, int m, int d)
+{
+    y -= m <= 2;
+    long era = y / 400, yoe = y - era * 400;
+    long doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+}
+
+static void civil_date(long days, int *y, int *m, int *d)
+{
+    long z = days + 719468, era = z / 146097, doe = z - era * 146097;
+    long yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    long doy = doe - (365 * yoe + yoe / 4 - yoe / 100), mp = (5 * doy + 2) / 153;
+    *d = (int)(doy - (153 * mp + 2) / 5 + 1);
+    *m = (int)(mp < 10 ? mp + 3 : mp - 9);
+    *y = (int)(yoe + era * 400 + (*m <= 2));
+}
+
 static void draw_calendar(int x, int y)
 {
     static const char *const months[] = {"January", "February", "March", "April", "May", "June", "July",
                                          "August", "September", "October", "November", "December"};
     static const char *const days[] = {"Su", "Mo", "Tu", "We", "Th", "Fr", "Sa"};
     time_t now = time(NULL);
-    struct tm today = *localtime(&now), first = today;
-    first.tm_mday = 1;
-    first.tm_mon += cal_shift;
-    first.tm_hour = 12;
-    mktime(&first);
-    struct tm next = first;
-    next.tm_mon++;
-    next.tm_mday = 0;
-    mktime(&next);
+#ifdef HARP_BUILD_LINUX
+    now += localtime(&now)->tm_gmtoff;
+#endif
+    if (now < 0) now = 0;
+    int year, month, today;
+    civil_date((long)(now / 86400), &year, &month, &today);
+    int index = year * 12 + month - 1 + cal_shift;
+    if (index < 1970 * 12) index = 1970 * 12;
+    year = index / 12;
+    month = index % 12 + 1;
+    long first = civil_days(year, month, 1);
+    int length = (int)(civil_days(year + (month == 12), month % 12 + 1, 1) - first);
+    int lead = (int)((first + 4) % 7);
     shell_card(x, y, CAL_W, CAL_H);
     char title[48];
-    snprintf(title, sizeof(title), "%s %d", months[first.tm_mon], first.tm_year + 1900);
+    snprintf(title, sizeof(title), "%s %d", months[month - 1], year);
     centered(x + CAL_W / 2, y + 14, 15, 0xF2F4F6, title);
     centered(x + 30, y + 14, 16, harp_accent, "<");
     centered(x + CAL_W - 30, y + 14, 16, harp_accent, ">");
     for (int i = 0; i < 7; i++)
         centered(x + 24 + i * 42, y + 48, 12, 0x6E747C, days[i]);
-    for (int d = 1; d <= next.tm_mday; d++)
+    for (int d = 1; d <= length; d++)
     {
-        int slot = first.tm_wday + d - 1, cx = x + 24 + slot % 7 * 42, cy = y + 80 + slot / 7 * 34;
+        int slot = lead + d - 1, cx = x + 24 + slot % 7 * 42, cy = y + 80 + slot / 7 * 34;
         char num[4];
         snprintf(num, sizeof(num), "%d", d);
-        if (!cal_shift && d == today.tm_mday)
+        if (!cal_shift && d == today)
             bb_circle_a((float)cx, (float)cy + 12, 14.0f, (0xFF000000u | harp_accent));
         centered(cx, cy, 13, 0xF2F4F6, num);
     }
