@@ -53,7 +53,6 @@
 #include "harp_wm.h"
 #include "libfont.h"
 #include "harp_draw.h"
-#include "harp_glass.h"
 #include "harp_input.h"
 #include "harp_anim.h"
 #include "harp_menu.h"
@@ -1280,6 +1279,7 @@ static int read_appearance(char *font, size_t size)
     int blur = 1;
     font[0] = '\0';
     harp_accent = 0x3584E4;
+    dock_autohide = 0;
     FILE *fp = fopen(user_cfg("appearance.cfg", "appearance.cfg", 0), "r");
     if (!fp)
         return blur;
@@ -1290,6 +1290,8 @@ static int read_appearance(char *font, size_t size)
             snprintf(font, size, "%s", line + 5);
         else if (!strncmp(line, "blur=", 5))
             blur = atoi(line + 5) != 0;
+        else if (!strncmp(line, "autohide=", 9))
+            dock_autohide = atoi(line + 9) != 0;
         else if (!strncmp(line, "accent=", 7))
             harp_accent = (uint32_t)strtoul(line + 7, NULL, 16) & 0xFFFFFF;
     }
@@ -1302,8 +1304,6 @@ static void apply_appearance(void)
     char name[256], path[640];
     int blur = read_appearance(name, sizeof(name));
     draw_set_opaque(!blur);
-    if (!blur)
-        glass_release();
     if (!strcmp(name, cfg_font))
         return;
     snprintf(cfg_font, sizeof(cfg_font), "%s", name);
@@ -1516,7 +1516,7 @@ static void snap_window(int idx, int code)
             snaps[idx] = (__typeof__(snaps[0])){1, w->x, w->y, w->w, w->h};
         w->x = code == KEY_RIGHT ? (int)SCR_W / 2 : 0;
         w->y = TOPBAR_H;
-        resize_to(w, code == KEY_UP ? (int)SCR_W : (int)SCR_W / 2, dash_area_top() - TITLEBAR_H - TOPBAR_H);
+        resize_to(w, code == KEY_UP ? (int)SCR_W : (int)SCR_W / 2, work_bottom() - TITLEBAR_H);
     }
     damage_all();
 }
@@ -1951,6 +1951,7 @@ int main(int argc, char *argv[])
         for (int code = input_consume_snap(); code; code = 0)
             shortcut_key(code);
         menu_pointer((int)mx, (int)my, btn & 1);
+        dock_step((int)my, menu_is_visible() || ctx_is_open());
         shell_step(anim_now());
         if (input_idle_ms() > 600000u)
         {
@@ -2048,7 +2049,7 @@ int main(int argc, char *argv[])
                 consumed = 1;
                 ctx_swallow = 1;
             }
-            else if (!ctx_is_open() && !menu_is_visible() && !fs_active() && (int)mx >= ((int)SCR_W - CLOCK_W) / 2 && (int)mx < ((int)SCR_W + CLOCK_W) / 2 && (int)my < TOPBAR_H)
+            else if (!ctx_is_open() && !menu_is_visible() && !fs_active() && (int)mx >= (int)SCR_W - CLOCK_W && (int)my >= dash_area_top() + dock_shift())
             {
                 cal_toggle();
                 consumed = 1;
@@ -2235,7 +2236,7 @@ int main(int argc, char *argv[])
         }
         if ((btn & 1) && drag_win >= 0 && moved)
         {
-            int limit_y = dash_area_top() - TITLEBAR_H;
+            int limit_y = work_bottom() - TITLEBAR_H;
             int nx = drag_base_x + ((int)mx - drag_start_x);
             int ny = drag_base_y + ((int)my - drag_start_y);
             if (ny < TOPBAR_H)
@@ -2287,7 +2288,8 @@ int main(int argc, char *argv[])
         }
         if (!btn)
             ctx_swallow = 0;
-        int ui_block = menu_is_visible() || ctx_is_open() || ctx_swallow;
+        int ui_block = menu_is_visible() || ctx_is_open() || ctx_swallow ||
+                       (dock_autohide && dock_shift() < DASH_H && (int)my >= dash_area_top() + dock_shift());
         int cw = ui_block ? -1
                           : ((captured_win >= 0 && windows[captured_win].active && !windows[captured_win].minimized)
                                  ? captured_win

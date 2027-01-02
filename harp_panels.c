@@ -141,8 +141,8 @@ static int cal_box(int *x, int *y, int *w, int *h)
 {
     *w = CAL_W;
     *h = CAL_H;
-    *x = ((int)SCR_W - CAL_W) / 2;
-    *y = TOPBAR_H + 8;
+    *x = (int)SCR_W - CAL_W - 8;
+    *y = dash_area_top() - CAL_H - 8;
     return cal_shown;
 }
 
@@ -277,7 +277,7 @@ void magnet(int idx, int *x, int *y)
     pull(&bx, &sx, 0);
     pull(&bx, &sx, (int)SCR_W - w);
     pull(&by, &sy, TOPBAR_H);
-    pull(&by, &sy, dash_area_top() - h);
+    pull(&by, &sy, work_bottom() - h);
     for (int i = 0; i < MAX_WINDOWS; i++)
     {
         window_t *o = &windows[i];

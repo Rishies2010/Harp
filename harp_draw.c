@@ -38,7 +38,6 @@
 #include <time.h>
 
 #include "harp_draw.h"
-#include "harp_glass.h"
 #include "harp_shell.h"
 #include "harp_panels.h"
 #include "harp_wm.h"
@@ -311,10 +310,22 @@ static uint32_t mix(uint32_t a, uint32_t b, int t)
     return rb | g;
 }
 
-static int vivid(int c, int luma)
+#define BEZEL 14
+
+static int lens(int d)
 {
-    int v = luma + (c - luma) * 7 / 4;
-    return v < 0 ? 0 : v > 255 ? 255 : v;
+    static signed char lut[BEZEL];
+    static int ready;
+    if (!ready) {
+        for (int i = 0; i < BEZEL; i++) {
+            float u = 1.0f - (i + 0.5f) / BEZEL, k = 1.0f - u * u * u * u;
+            float in = atanf(u * u * u * powf(k, -0.75f));
+            float out = asinf(sinf(in) / 1.5f);
+            lut[i] = (signed char)(tanf(in - out) * (powf(k, 0.25f) + 1.0f) * BEZEL);
+        }
+        ready = 1;
+    }
+    return d >= 0 && d < BEZEL ? lut[d] : 0;
 }
 
 void bb_rrect_backdrop(int x, int y, int w, int h, int r)
@@ -327,67 +338,48 @@ void bb_rrect_backdrop(int x, int y, int w, int h, int r)
     mat_note(x, y, w, h);
     int bx = x < 0 ? 0 : x, by = y < 0 ? 0 : y;
     int ex = x + w > (int)SCR_W ? (int)SCR_W : x + w, ey = y + h > (int)SCR_H ? (int)SCR_H : y + h;
-    int sw = (ex - bx) / MAT_SCALE + 2, sh = (ey - by) / MAT_SCALE + 2;
     if (ex <= bx || ey <= by) return;
-    uint32_t *a = malloc((size_t)sw * sh * 8);
+    int sw = (ex - bx) / MAT_SCALE + 2, sh = (ey - by) / MAT_SCALE + 2;
+    uint32_t *a = malloc((size_t)(sw * sh * 2 + sw) * 4);
     if (!a) return;
-    uint32_t *b = a + (size_t)sw * sh;
-    for (int j = 0; j < sh; j++)
+    uint32_t *b = a + (size_t)sw * sh, *row = b + (size_t)sw * sh;
+    for (int j = 0; j < sh; j++) {
+        int py = by + j * MAT_SCALE + 1;
+        const uint32_t *s = s_backbuf + (size_t)(py < ey ? py : ey - 1) * SCR_W;
         for (int i = 0; i < sw; i++) {
-            int sr = 0, sg = 0, sb = 0;
-            for (int k = 0; k < 4; k++) {
-                int px = bx + i * MAT_SCALE + (k & 1) * 2, py = by + j * MAT_SCALE + (k & 2);
-                uint32_t c = s_backbuf[(size_t)(py >= ey ? ey - 1 : py) * SCR_W + (px >= ex ? ex - 1 : px)];
-                sr += (c >> 16) & 255; sg += (c >> 8) & 255; sb += c & 255;
-            }
-            a[j * sw + i] = (uint32_t)(sr / 4) << 16 | (uint32_t)(sg / 4) << 8 | (uint32_t)(sb / 4);
+            int px = bx + i * MAT_SCALE;
+            uint32_t p = s[px + 1 < ex ? px + 1 : ex - 1], q = s[px + 3 < ex ? px + 3 : ex - 1];
+            a[j * sw + i] = ((p >> 1) & 0x7F7F7F) + ((q >> 1) & 0x7F7F7F);
         }
-    for (int n = 0; n < 3; n++) {
+    }
+    for (int n = 0; n < 2; n++) {
         box_pass(b, a, sw, sh, 1, sw);
         box_pass(a, b, sh, sw, sw, 1);
     }
-    for (int i = 0; i < sw * sh; i++) {
-        int cr = (a[i] >> 16) & 255, cg = (a[i] >> 8) & 255, cb = a[i] & 255, l = (cr * 54 + cg * 183 + cb * 19) >> 8;
-        a[i] = (uint32_t)vivid(cr, l) << 16 | (uint32_t)vivid(cg, l) << 8 | (uint32_t)vivid(cb, l);
-    }
     if (r > w / 2) r = w / 2;
     if (r > h / 2) r = h / 2;
-    int gx = bx < cx0 ? cx0 : bx, gy = by < cy0 ? cy0 : by;
-    int gw = (ex < cx1 ? ex : cx1) - gx, gh = (ey < cy1 ? ey : cy1) - gy;
-    const uint32_t *g = glass_render(a, sw, sh, MAT_SCALE, x - bx, y - by,
-                                     w, h, r, gx - x, gy - y, gw, gh);
-    if (g) {
-        for (int j = 0; j < gh; j++) {
-            uint32_t *d = s_backbuf + (size_t)(gy + j) * SCR_W + gx;
-            for (int i = 0; i < gw; i++) {
-                uint32_t c = g[(size_t)j * gw + i], alpha = eff_alpha(c >> 24);
-                if (alpha) d[i] = blend_rgb(d[i], c & 0xFFFFFFu, alpha);
-            }
-        }
-        free(a);
-        return;
-    }
     const uint8_t *lut = r > 0 ? cov_for(r) : NULL;
-    for (int py = by < cy0 ? cy0 : by; py < ey && py < cy1; py++) {
+    int x0 = x > cx0 ? x : cx0, x1 = ex < cx1 ? ex : cx1;
+    int y0 = y > cy0 ? y : cy0, y1 = ey < cy1 ? ey : cy1;
+    int maxu = (sw - 1) * MAT_SCALE - 1, maxv = (sh - 1) * MAT_SCALE - 1;
+    for (int py = y0; py < y1; py++) {
         int ry = py - y, j = ry < r ? ry : ry >= h - r ? h - 1 - ry : -1;
-        int v = (py - by) * 256 / MAT_SCALE, vi = v >> 8;
+        int t = py - by + (ry < h / 2 ? lens(ry) : -lens(h - 1 - ry));
+        t = t < 0 ? 0 : t > maxv ? maxv : t;
+        const uint32_t *s = a + t / MAT_SCALE * sw;
+        for (int i = 0; i < sw; i++)
+            row[i] = mix(s[i], s[i + sw], t % MAT_SCALE * 256 / MAT_SCALE);
         uint32_t *d = s_backbuf + (size_t)py * SCR_W;
-        for (int px = bx < cx0 ? cx0 : bx; px < ex && px < cx1; px++) {
+        for (int px = x0; px < x1; px++) {
             int rx = px - x, k = rx < r ? rx : rx >= w - r ? w - 1 - rx : -1;
-            uint32_t cov = lut && j >= 0 && k >= 0 ? lut[j * r + k] : 255;
-            if (!cov) continue;
-            int u = (px - bx) * 256 / MAT_SCALE, ui = u >> 8;
-            const uint32_t *p = a + vi * sw + ui;
-            uint32_t c = mix(mix(p[0], p[1], u & 255), mix(p[sw], p[sw + 1], u & 255), v & 255);
-            uint32_t seed = (uint32_t)px * 374761393u + (uint32_t)py * 668265263u;
-            seed = (seed ^ (seed >> 13)) * 1274126177u;
-            int grain = (int)((seed ^ (seed >> 16)) >> 30) - 2;
-            int cr = (int)((c >> 16) & 255) + grain, cg = (int)((c >> 8) & 255) + grain, cb = (int)(c & 255) + grain;
-            cr = cr < 0 ? 0 : cr > 255 ? 255 : cr;
-            cg = cg < 0 ? 0 : cg > 255 ? 255 : cg;
-            cb = cb < 0 ? 0 : cb > 255 ? 255 : cb;
-            uint32_t alpha = eff_alpha(cov);
-            if (alpha) d[px] = blend_rgb(d[px], (uint32_t)cr << 16 | (uint32_t)cg << 8 | (uint32_t)cb, alpha);
+            int u = px - bx;
+            if (rx < BEZEL) u += lens(rx);
+            else if (w - 1 - rx < BEZEL) u -= lens(w - 1 - rx);
+            u = u < 0 ? 0 : u > maxu ? maxu : u;
+            uint32_t c = mix(row[u / MAT_SCALE], row[u / MAT_SCALE + 1], u % MAT_SCALE * 256 / MAT_SCALE);
+            uint32_t alpha = eff_alpha(lut && j >= 0 && k >= 0 ? lut[j * r + k] : 255);
+            if (alpha >= 255) d[px] = c;
+            else if (alpha) d[px] = blend_rgb(d[px], c, alpha);
         }
     }
     free(a);
@@ -830,8 +822,7 @@ void draw_window_t(const window_t *w, int focused)
             under_r[j * WIN_R + i] = (ly >= 0 && ly < (int)SCR_H && rx >= 0 && rx < (int)SCR_W) ? s_backbuf[ly * SCR_W + rx] : 0;
         }
     uint32_t tcol = focused ? C_TITLEBAR_F : C_TITLEBAR;
-    bb_rrect_backdrop(fx, fy, fw, TITLEBAR_H + WIN_R, WIN_R);
-    bb_rrect_a(fx, fy, fw, TITLEBAR_H + WIN_R, WIN_R, (focused ? 0xA8000000u : 0xD0000000u) | tcol, ROUND_TOP);
+    bb_rrect_a(fx, fy, fw, TITLEBAR_H + WIN_R, WIN_R, 0xFF000000u | tcol, ROUND_TOP);
     int cy_top = fy + TITLEBAR_H, cy_bot = fy + TITLEBAR_H + w->h;
     int py0 = cy_top < cy0 ? cy0 : cy_top, py1 = cy_bot > cy1 ? cy1 : cy_bot;
     int px0 = fx < cx0 ? cx0 : fx, px1 = fx + fw > cx1 ? cx1 : fx + fw;
@@ -899,10 +890,9 @@ void ctl_hover_set(int idx)
 
 void dash_panel(int x, int y, int w, int h)
 {
-    bb_shadow(x, y, w, h, DASH_R, 14, 6, 120);
-    bb_rrect_backdrop(x, y, w, h, DASH_R);
-    bb_rrect_a(x, y, w, h, DASH_R, 0x5C000000u | C_PANEL, ROUND_ALL);
-    bb_rrect_ring(x, y, w, h, DASH_R, 0x1CFFFFFFu);
+    int l = x <= 0 ? DASH_R : 0, r = x + w >= (int)SCR_W ? DASH_R : 0;
+    bb_rrect_backdrop(x - l, y, w + l + r, h + DASH_R, DASH_R);
+    bb_rrect_a(x - l, y, w + l + r, h + DASH_R, DASH_R, 0x8C000000u | C_PANEL, ROUND_ALL);
 }
 
 static int running_for_app(int app)
@@ -932,35 +922,34 @@ static void draw_text_tile(int x, int y, int size, uint32_t color, const char *l
     bb_text_at(x + (size - ltw) / 2, text_baseline(y, size, fs), fs, 0xFFFFFF, lbl);
 }
 
-static void draw_topbar(void)
-{
-    if (!clip_hit(0, 0, (int)SCR_W, TOPBAR_H)) return;
-    bb_rrect_backdrop(-2, -2, (int)SCR_W + 4, TOPBAR_H + 2, 2);
-    bb_rect_a(0, 0, (int)SCR_W, TOPBAR_H, 0x8C000000u | C_PANEL);
-    int base = text_baseline(0, TOPBAR_H, 13);
-    bb_text_at(14, base, 13, 0xF2F2F4, "Activities");
-    struct timeval tv;
-    gettimeofday(&tv, NULL);
-    time_t now = tv.tv_sec;
-#ifdef HARP_BUILD_LINUX
-    now += localtime(&now)->tm_gmtoff;
-#endif
-    char tbuf[40];
-    strftime(tbuf, sizeof(tbuf), "%a %d %b  %H:%M", gmtime(&now));
-    bb_text_at(((int)SCR_W - text_w_sz(tbuf, 13)) / 2, base, 13, 0xF2F2F4, tbuf);
-}
-
 void draw_dash(void)
 {
-    draw_topbar();
     int dt = dash_area_top();
     if (!clip_hit(0, dt - 14, (int)SCR_W, DASH_H + DASH_MARGIN + 40)) return;
     int x = 0, y = 0, w = 0;
+    if (clock_dash_layout(&x, &y, &w)) {
+        int tray = shell_tray_width();
+        dash_panel(x - tray, y, w + tray, DASH_H);
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        time_t now = tv.tv_sec;
+#ifdef HARP_BUILD_LINUX
+        now += localtime(&now)->tm_gmtoff;
+#endif
+        struct tm *tm = gmtime(&now);
+        char top[12], low[20];
+        strftime(top, sizeof(top), "%H:%M", tm);
+        strftime(low, sizeof(low), "%a %d %b", tm);
+        bb_text_at(x + w - 12 - text_w_sz(top, 17), y + 26, 17, 0xF4F4F5, top);
+        bb_text_at(x + w - 12 - text_w_sz(low, 12), y + 43, 12, 0xA8A8AE, low);
+    }
     if (launcher_dash_layout(&x, &y, &w)) {
         dash_panel(x, y, w, DASH_H);
-        if (dock_count && w > LAUNCH_PAD * 2 + dock_count * (LAUNCH_ICON + LAUNCH_GAP))
-            bb_rect_a(x + LAUNCH_PAD + dock_count * (LAUNCH_ICON + LAUNCH_GAP) + 1, y + 9, 1, DASH_H - 18, 0x38FFFFFFu);
-        int ix = x + LAUNCH_PAD, iy = y + (DASH_H - LAUNCH_ICON) / 2;
+        if (s_ic_start)
+            img_blit(s_ic_start, x + LAUNCH_PAD, y + (DASH_H - LAUNCH_ICON) / 2, LAUNCH_ICON, 255);
+        if (dock_count && w > LAUNCH_PAD * 2 + LAUNCH_ICON + dock_count * LEAD)
+            bb_rect_a(x + LAUNCH_PAD + LEAD + dock_count * LEAD + 1, y + 9, 1, DASH_H - 18, 0x38FFFFFFu);
+        int ix = x + LAUNCH_PAD + LEAD, iy = y + (DASH_H - LAUNCH_ICON) / 2;
         for (int k = 0; k < dock_count; k++) {
             int ai = dock_idx[k];
             launcher_app_t *app = &launcher_apps[ai];
@@ -975,7 +964,7 @@ void draw_dash(void)
                 draw_text_tile(ix, iy - (int)(hv * 4.0f), sz, app->color, app->label, app->symbol);
             }
             if (running_for_app(ai))
-                bb_circle_a(ix + LAUNCH_ICON / 2.0f, (float)(y + DASH_H - 4), 1.8f, 0xE6FFFFFFu);
+                bb_circle_a(ix + LAUNCH_ICON / 2.0f, (float)(y + DASH_H - 5), 2.0f, 0xC8FFFFFFu);
             ix += LAUNCH_ICON + LAUNCH_GAP;
         }
     }
@@ -992,7 +981,10 @@ void draw_dash(void)
                 char ini[2] = {windows[i].title[0], 0};
                 draw_text_tile(bx, iy, LAUNCH_ICON, 0x5A5A60, ini, NULL);
             }
-            bb_circle_a(bx + LAUNCH_ICON / 2.0f, (float)(y + DASH_H - 4), 1.8f, 0xE6FFFFFFu);
+            {
+                int on = i == z_top() && !windows[i].minimized;
+                bb_circle_a(bx + LAUNCH_ICON / 2.0f, (float)(y + DASH_H - 5), on ? 2.6f : 2.0f, on ? 0xFFFFFFFFu : 0x90FFFFFFu);
+            }
             bx += LAUNCH_ICON + LAUNCH_GAP;
             shown++;
         }

@@ -133,7 +133,7 @@ void ctx_draw(void)
     draw_set_alpha(255);
     bb_shadow(ox, oy, CTX_W, height, RADIUS, 22, 8, 130);
     bb_rrect_backdrop(ox, oy, CTX_W, height, RADIUS);
-    bb_rrect_a(ox, oy, CTX_W, height, RADIUS, 0xA82A2A2Eu, ROUND_ALL);
+    bb_rrect_a(ox, oy, CTX_W, height, RADIUS, 0xF02A2A2Eu, ROUND_ALL);
     bb_rrect_ring(ox, oy, CTX_W, height, RADIUS, 0x2EFFFFFFu);
     for (int i = 0; i < row_count; i++)
     {

@@ -260,7 +260,7 @@ static void maximize(int i, int on)
     {
         c->rx = w->x, c->ry = w->y, c->rw = w->w, c->rh = w->h;
         w->x = 0, w->y = TOPBAR_H;
-        resize(i, sw, dash_area_top() - TITLEBAR_H - TOPBAR_H);
+        resize(i, sw, work_bottom() - TITLEBAR_H);
     }
     else
     {
@@ -967,7 +967,7 @@ void harp_linux_pump(void)
     {
         XFixesSubtractRegion(dpy, input, input, input);
         sync_clients(input);
-        area(input, 0, dash_area_top(), sw, sh - dash_area_top(), 0);
+        area(input, 0, dash_area_top() + dock_shift() - 2, sw, sh - dash_area_top() - dock_shift() + 2, 0);
         if (menu_is_visible())
         {
             int x, y, w, h;

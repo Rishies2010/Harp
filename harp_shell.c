@@ -170,7 +170,7 @@ static void switcher_draw(void)
 
 static int tray_x(void)
 {
-    return (int)SCR_W - shell_tray_width() - 4;
+    return (int)SCR_W - CLOCK_W - shell_tray_width();
 }
 
 int shell_tray_width(void)
@@ -194,12 +194,12 @@ static void panel_box(int *x, int *y, int *w, int *h)
     *w = TOAST_W;
     *h = panel_height();
     *x = tray_x() + shell_tray_width() - TOAST_W;
-    *y = TOPBAR_H + 8;
+    *y = dash_area_top() - *h - 8;
 }
 
 static void panel_area(void)
 {
-    damage_rect((int)SCR_W - TOAST_W - 160, 0, TOAST_W + 160, TOPBAR_H + 44 + SHOWN * ROW + 80);
+    damage_rect((int)SCR_W - TOAST_W - 160, dash_area_top() - 44 - SHOWN * ROW - 80, TOAST_W + 160, 44 + SHOWN * ROW + 80);
 }
 
 static void tray_area(void)
@@ -269,7 +269,7 @@ int shell_tray_cell(uint32_t pid, int *x, int *y)
         if (trays[i].pid == pid)
         {
             *x = tray_x() + 14 + i * CELL;
-            *y = (TOPBAR_H - 18) / 2;
+            *y = dash_area_top() + dock_shift() + (DASH_H - 18) / 2;
             return 1;
         }
     return 0;
@@ -311,7 +311,7 @@ int shell_click(int px, int py, uint32_t *pid)
         }
     }
     int tx = tray_x(), tw = shell_tray_width();
-    if (!fs_active() && inside(px, py, tx, 0, tw, TOPBAR_H))
+    if (!fs_active() && inside(px, py, tx, dash_area_top() + dock_shift(), tw, DASH_H))
     {
         int cell = (px - tx - 8) / CELL;
         if (cell >= 0 && cell < tray_count)
@@ -397,7 +397,7 @@ static void note_text(const note_t *n, int x, int y, int w)
 
 static void pill_draw(void)
 {
-    int cx = tray_x() + 8, cy = (TOPBAR_H - 18) / 2;
+    int cx = tray_x() + 8, cy = dash_area_top() + dock_shift() + (DASH_H - 18) / 2;
     for (int i = 0; i < tray_count; i++, cx += CELL)
         draw_zicon(trays[i].icon, cx + 6, cy, 18, trays[i].rgb, 255);
     draw_zicon("network", cx + 6, cy, 18, power.flags & ZEN_POWER_NET ? 0xFFFFFF : 0x6E747C, 255);

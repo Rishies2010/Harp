@@ -38,6 +38,9 @@
 #include <ctype.h>
 #include "harp_anim.h"
 
+int dock_autohide;
+static int dock_off;
+
 
 window_t windows[MAX_WINDOWS];
 int      zstack[MAX_WINDOWS];
@@ -186,7 +189,7 @@ void set_focused_window(int idx)
 void clamp_window(window_t *w)
 {
     if (w->w <= 0 || w->h <= 0 || w->full) return;
-    int limit_y = dash_area_top() - (w->h + TITLEBAR_H);
+    int limit_y = work_bottom() - (w->h + TITLEBAR_H);
     if (limit_y < TOPBAR_H) limit_y = TOPBAR_H;
     if (w->y > limit_y) w->y = limit_y;
     if (w->y < TOPBAR_H) w->y = TOPBAR_H;
@@ -379,8 +382,8 @@ int dash_area_top(void)
 
 int clock_dash_layout(int *x, int *y, int *w)
 {
-    if (x) *x = ((int)SCR_W - CLOCK_W) / 2;
-    if (y) *y = 0;
+    if (x) *x = (int)SCR_W - CLOCK_W;
+    if (y) *y = dash_area_top() + dock_off;
     if (w) *w = CLOCK_W;
     return 1;
 }
@@ -401,6 +404,24 @@ int start_dash_layout(int *x, int *y, int *w)
     return 1;
 }
 
+int dock_shift(void) { return dock_off; }
+
+int work_bottom(void) { return dock_autohide ? (int)SCR_H : dash_area_top(); }
+
+void dock_step(int py, int hold)
+{
+    static uint32_t last;
+    int near = py >= (int)SCR_H - 2 || (dock_off < DASH_H && py >= dash_area_top() - 12);
+    int target = !dock_autohide || hold || near ? 0 : DASH_H;
+    uint32_t now = anim_now();
+    if (target == dock_off || now - last < 12) return;
+    last = now;
+    dock_off += target > dock_off ? 6 : -6;
+    if (dock_off > DASH_H) dock_off = DASH_H;
+    if (dock_off < 0) dock_off = 0;
+    damage_rect(0, dash_area_top() - 24, (int)SCR_W, DASH_H + 24);
+}
+
 int win_pinned(int idx)
 {
     int a = app_for_title(windows[idx].title);
@@ -412,35 +433,30 @@ static int dock_extra(void)
     int n = 0;
     for (int i = 0; i < MAX_WINDOWS; i++)
         if (windows[i].active && !win_pinned(i)) n++;
-    int room = ((int)SCR_W - 2 * DASH_MARGIN - 2 * LAUNCH_PAD - DASH_PAD) / (LAUNCH_ICON + LAUNCH_GAP) - dock_count;
+    int room = ((int)SCR_W - CLOCK_W - shell_tray_width() - 40 - LEAD - 2 * LAUNCH_PAD - DASH_PAD) / LEAD - dock_count;
     if (n > room) n = room;
     return n > 0 ? n : 0;
 }
 
 static int dock_width(int pinned, int extra)
 {
-    int n = pinned + extra;
-    if (!n) return 0;
-    return LAUNCH_PAD * 2 + n * LAUNCH_ICON + (n - 1) * LAUNCH_GAP + (pinned && extra ? DASH_PAD : 0);
+    return LAUNCH_PAD * 2 + LAUNCH_ICON + (pinned + extra) * LEAD + (pinned && extra ? DASH_PAD : 0);
 }
 
 int launcher_dash_layout(int *x, int *y, int *w)
 {
-    int width = dock_width(dock_count, dock_extra());
-    if (!width) return 0;
-    if (x) *x = ((int)SCR_W - width) / 2;
-    if (y) *y = dash_area_top();
-    if (w) *w = width;
+    if (x) *x = 0;
+    if (y) *y = dash_area_top() + dock_off;
+    if (w) *w = dock_width(dock_count, dock_extra());
     return 1;
 }
 
 int running_dash_layout(int *x, int *y, int *w, int *visible_count)
 {
-    int extra = dock_extra(), dx = (int)SCR_W / 2, dw = 0;
-    launcher_dash_layout(&dx, NULL, &dw);
-    if (y) *y = dash_area_top();
-    if (x) *x = dx + LAUNCH_PAD + dock_count * (LAUNCH_ICON + LAUNCH_GAP) + (dock_count && extra ? DASH_PAD : 0);
-    if (w) *w = extra ? extra * (LAUNCH_ICON + LAUNCH_GAP) - LAUNCH_GAP : 0;
+    int extra = dock_extra();
+    if (y) *y = dash_area_top() + dock_off;
+    if (x) *x = LAUNCH_PAD + LEAD + dock_count * LEAD + (dock_count && extra ? DASH_PAD : 0);
+    if (w) *w = extra ? extra * LEAD - LAUNCH_GAP : 0;
     if (visible_count) *visible_count = extra;
     return extra > 0;
 }
@@ -470,7 +486,7 @@ int launcher_btn_at(int x, int y)
     int lx = 0, ly = 0, lw = 0;
     if (!launcher_dash_layout(&lx, &ly, &lw)) return -1;
     if (x < lx || x >= lx + lw || y < ly - 10 || y >= ly + DASH_H) return -1;
-    int ix = lx + LAUNCH_PAD;
+    int ix = lx + LAUNCH_PAD + LEAD;
     for (int k = 0; k < dock_count; k++) {
         if (x >= ix - LAUNCH_GAP / 2 && x < ix + LAUNCH_ICON + LAUNCH_GAP / 2) return dock_idx[k];
         ix += LAUNCH_ICON + LAUNCH_GAP;
@@ -489,7 +505,7 @@ int start_btn_at(int x, int y)
 {
     if (fs_active())
         return -1;
-    return (x >= 0 && x < ACT_W && y >= 0 && y < TOPBAR_H) ? 0 : -1;
+    return (x >= 0 && x < LAUNCH_PAD + LAUNCH_ICON + LAUNCH_GAP / 2 && y >= dash_area_top() + dock_off && y < (int)SCR_H) ? 0 : -1;
 }
 
 static int ctl_hit(int idx, int x, int y, int slot)

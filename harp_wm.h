@@ -42,9 +42,10 @@
 #define MAX_LAUNCH_APPS 48
 #endif
 #define TITLEBAR_H  28
-#define TOPBAR_H    28
+#define TOPBAR_H     0
 #define ACT_W       96
-#define CLOCK_W    160
+#define CLOCK_W     96
+#define LEAD        (LAUNCH_ICON + LAUNCH_GAP)
 #define WIN_R        10
 
 typedef struct {
@@ -141,6 +142,10 @@ int  running_dash_layout(int *x, int *y, int *w, int *visible_count);
 int  screenshot_btn_at(int x, int y);
 int  zoom_btn_at(int idx, int x, int y);
 int  win_pinned(int idx);
+extern int dock_autohide;
+int  dock_shift(void);
+int  work_bottom(void);
+void dock_step(int py, int hold);
 int  start_btn_at(int x, int y);
 int  launcher_btn_at(int x, int y);
 int  dash_btn_at(int x, int y);
@@ -161,8 +166,8 @@ extern int dock_count;
 #define BTN_W      128
 #define BTN_H       34
 #define LEFT_W     112
-#define DASH_H      46
-#define DASH_MARGIN  8
-#define DASH_R      16
-#define LAUNCH_ICON 36
+#define DASH_H      56
+#define DASH_MARGIN  0
+#define DASH_R      12
+#define LAUNCH_ICON 44
 #define SHADOW_WIN  22

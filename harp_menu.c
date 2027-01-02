@@ -144,8 +144,8 @@ static void build_layout(layout_t *L, int yoff)
     if (h < 300) h = 300;
     L->pw = w;
     L->ph = h;
-    L->px = ((int)SCR_W - w) / 2;
-    L->py = TOPBAR_H + (bottom - TOPBAR_H - h) / 2 + yoff;
+    L->px = 8;
+    L->py = bottom + 12 - h + yoff;
     L->lw = w * 60 / 100;
     L->gx = L->px + MN_PAD;
     L->gy = L->py + MN_PAD + 30;
@@ -155,7 +155,7 @@ static void build_layout(layout_t *L, int yoff)
     L->rw = w - L->lw - MN_PAD * 2;
     int inner = h - MN_PAD * 2;
     L->clk_y = L->py + MN_PAD;
-    L->clk_h = inner * 58 / 100;
+    L->clk_h = 64;
     L->card_y = L->clk_y + L->clk_h + 10;
     L->card_h = inner - L->clk_h - 10;
 }
@@ -433,35 +433,9 @@ static void draw_clock_face(const layout_t *L)
     tv.tv_sec += localtime(&tv.tv_sec)->tm_gmtoff;
 #endif
     int sec = (int)(tv.tv_sec % 86400);
-    int hh = sec / 3600, mm = (sec % 3600) / 60, ss = sec % 60;
-    int avail_h = L->clk_h - 46;
-    int R = (L->rw < avail_h ? L->rw : avail_h) / 2 - 4;
-    if (R > 84) R = 84;
-    if (R < 30) R = 30;
-    float cx = L->rx + L->rw * 0.5f, cy = L->clk_y + R + 6.0f;
-    bb_circle_a(cx, cy, (float)R, 0x38000000u);
-    bb_circle_a(cx, cy, (float)R, 0x18FFFFFFu);
-    bb_ring_a(cx, cy, (float)R, 1.6f, 0x58FFFFFFu);
-    for (int i = 0; i < 12; i++) {
-        float a = (float)i * PI_F / 6.0f;
-        float s = sinf(a), c = -cosf(a);
-        int major = (i % 3) == 0;
-        float r0 = (float)R - (major ? 12.0f : 8.0f), r1 = (float)R - 4.0f;
-        bb_line_a(cx + s * r0, cy + c * r0, cx + s * r1, cy + c * r1, major ? 2.4f : 1.4f, major ? 0xE6FFFFFFu : 0x90FFFFFFu);
-    }
-    float ah = ((float)(hh % 12) + (float)mm / 60.0f) * PI_F / 6.0f;
-    float am = ((float)mm + (float)ss / 60.0f) * PI_F / 30.0f;
-    float as = (float)ss * PI_F / 30.0f;
-    bb_line_a(cx, cy, cx + sinf(ah) * R * 0.5f, cy - cosf(ah) * R * 0.5f, 4.0f, 0xFFF2F4F6u);
-    bb_line_a(cx, cy, cx + sinf(am) * R * 0.76f, cy - cosf(am) * R * 0.76f, 2.8f, 0xFFF2F4F6u);
-    bb_line_a(cx - sinf(as) * R * 0.14f, cy + cosf(as) * R * 0.14f, cx + sinf(as) * R * 0.86f, cy - cosf(as) * R * 0.86f, 1.4f, 0xFFE5484Du);
-    bb_circle_a(cx, cy, 4.2f, 0xFFE5484Du);
-    bb_circle_a(cx, cy, 1.6f, 0xFF1A1C20u);
-    char tb[24];
-    snprintf(tb, sizeof(tb), "%02d:%02d:%02d", hh, mm, ss);
-    int tw = text_w_sz(tb, 18);
-    int ty = (int)(cy + R) + 10;
-    bb_text_at((int)(cx - tw / 2), text_baseline(ty, 20, 18), 18, 0xF2F4F6, tb);
+    char tb[8];
+    snprintf(tb, sizeof(tb), "%02d:%02d", sec / 3600, (sec % 3600) / 60);
+    bb_text_at(L->rx, L->clk_y + 32, 34, 0xF4F4F5, tb);
     static const char *dn[] = { "Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed" };
     long days = (long)(tv.tv_sec / 86400);
     long z = days + 719468, era = (z >= 0 ? z : z - 146096) / 146097;
@@ -471,9 +445,8 @@ static void draw_clock_face(const layout_t *L)
     if (m <= 2) y++;
     static const char *mn[] = { "Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec" };
     char db[40];
-    snprintf(db, sizeof(db), "%s, %02ld %s %ld", dn[days % 7], d, mn[m - 1], y);
-    int dw = text_w_sz(db, 12);
-    bb_text_at((int)(cx - dw / 2), text_baseline(ty + 22, 14, 12), 12, 0x9AA0A8, db);
+    snprintf(db, sizeof(db), "%s, %ld %s %ld", dn[days % 7], d, mn[m - 1], y);
+    bb_text_at(L->rx, L->clk_y + 54, 13, 0xA8A8AE, db);
 }
 
 static void draw_status_card(const layout_t *L)
@@ -575,7 +548,7 @@ void menu_draw(void)
     draw_set_alpha((uint32_t)(a * 255.0f));
     bb_shadow(L.px, L.py, L.pw, L.ph, MN_R, 30, 12, 150);
     bb_rrect_backdrop(L.px, L.py, L.pw, L.ph, MN_R);
-    bb_rrect_a(L.px, L.py, L.pw, L.ph, MN_R, 0xA81E1E20u, ROUND_ALL);
+    bb_rrect_a(L.px, L.py, L.pw, L.ph, MN_R, 0xEA1E1E20u, ROUND_ALL);
     bb_rrect_ring(L.px, L.py, L.pw, L.ph, MN_R, 0x2EFFFFFFu);
     bb_rect_a(L.px + L.lw, L.py + MN_PAD, 1, L.ph - MN_PAD * 2, 0x22FFFFFFu);
     bb_text_at(L.gx + 6, text_baseline(L.py + MN_PAD, 22, 15), 15, 0xF2F4F6, heading());
